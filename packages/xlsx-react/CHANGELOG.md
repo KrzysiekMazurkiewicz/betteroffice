@@ -1,5 +1,14 @@
 # @betteroffice/xlsx-react
 
+## 0.7.2
+
+### Patch Changes
+
+- Updated dependencies [9b5d2fa]
+- Updated dependencies [426c1e0]
+  - @betteroffice/xlsx@0.7.2
+  - @betteroffice/xlsx-i18n@0.7.2
+
 ## 0.7.1
 
 ### Patch Changes

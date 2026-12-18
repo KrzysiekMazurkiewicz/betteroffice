@@ -1,5 +1,19 @@
 # @betteroffice/python-docx
 
+## 0.4.2
+
+### Patch Changes
+
+- 05c8c57: DOCX table cells now drop the space before the first paragraph and after the last when Word's contextual spacing applies.
+- 87bfdb9: DOCX list markers now render the Chinese counting, legal and ideograph number formats as Word does.
+- caa5c52: DOCX page margins, page size, columns and line-number distance written as a decimal number of twips are now read the way Word reads them instead of falling back to the default.
+- 50924a8: Floating pictures anchored in a paragraph that spans columns now appear only once per page.
+- 1466455: DOCX headers and footers now use their own line spacing without snapping to the section’s line grid.
+- f40f837: Justified Latin text in documents saved for Word 2010 or earlier compatibility no longer squeezes word spacing when a line contains a currency symbol such as €, so those lines break where Word breaks them.
+- 9957b3c: Saved DOCX files keep run properties first in runs that start after a rendered page break, so Word reads their formatting.
+- f0e4371: An empty table cell that hides its end-of-cell mark no longer reserves a line of text, so spacer rows take only their cell margins and row heights, as in Word.
+- 1ccb994: Typing into an empty paragraph whose style sets bold or italic no longer writes a complex-script bold or italic off.
+
 ## 0.4.1
 
 ### Patch Changes

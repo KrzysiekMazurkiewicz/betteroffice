@@ -1,5 +1,29 @@
 # @betteroffice/agents
 
+## 0.5.1
+
+### Patch Changes
+
+- c642b08: The MCP server writes engine diagnostics to stderr, so a table-cell edit accepted as tracked changes no longer puts a non-JSON line on stdout.
+- Updated dependencies [05c8c57]
+- Updated dependencies [87bfdb9]
+- Updated dependencies [caa5c52]
+- Updated dependencies [50924a8]
+- Updated dependencies [1466455]
+- Updated dependencies [f40f837]
+- Updated dependencies [1ccb994]
+- Updated dependencies [9957b3c]
+- Updated dependencies [f0e4371]
+- Updated dependencies [1ccb994]
+- Updated dependencies [9b5d2fa]
+- Updated dependencies [426c1e0]
+  - @betteroffice/docx@0.7.2
+  - @betteroffice/docx-native@0.7.2
+  - @betteroffice/xlsx@0.7.2
+  - @betteroffice/xlsx-native@0.7.2
+  - @betteroffice/pptx@0.7.2
+  - @betteroffice/pptx-native@0.7.2
+
 ## 0.5.0
 
 ### Minor Changes
