@@ -274,8 +274,8 @@ export async function residentWorkerFactory(options: { transferBuffers?: boolean
       },
       {
         encodeDisplayListFrameExtras, loadRustDisplayListQueryEngine, loadedRustDisplayListQueryEngine,
-        createSession: async (heapLimitBytes?: number, requested?: number) => {
-          const session = await createResidentEngineSession(heapLimitBytes, clientId ?? requested);
+        createSession: async (heapLimitBytes?: number, requested?: number, localizedNormalName?: string) => {
+          const session = await createResidentEngineSession(heapLimitBytes, clientId ?? requested, localizedNormalName);
           worker.sessions.push(session);
           if (terminated) session.destroy();
           return session;
