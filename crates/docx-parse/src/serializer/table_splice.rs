@@ -3,16 +3,20 @@ use std::ops::Range;
 
 use serde_json::Value;
 
-use crate::paragraph_identity::{paragraph_occurrences, simple_table_spans, tags};
+use crate::paragraph_identity::{
+    ParagraphOccurrence, attribute, paragraph_occurrences, simple_table_spans, tags, unescaped,
+};
 
 use super::context::RecordedParagraphs;
 use super::paragraph_ids::S13TablePatch;
 use super::s13::element_span;
-use super::splice::recorded_entries;
+use super::splice::{keeps_table_ranges, recorded_entries, xml_positions};
+
+type Edit = (Range<usize>, u8, String);
 
 #[derive(Default)]
 pub(super) struct TableEdits {
-    pub edits: Vec<(Range<usize>, u8, String)>,
+    pub edits: Vec<Edit>,
     pub paragraphs: BTreeSet<u32>,
     pub inserted: BTreeSet<usize>,
     pub reasons: Vec<String>,
@@ -114,6 +118,8 @@ fn row_reason(before: &Value, after: &Value) -> Option<String> {
 }
 
 struct Paragraphs<'a> {
+    source: &'a str,
+    source_paragraphs: Vec<ParagraphOccurrence>,
     target: &'a str,
     recorded: &'a RecordedParagraphs,
     rendered: &'a BTreeMap<u32, String>,
@@ -123,6 +129,7 @@ struct Paragraphs<'a> {
 
 impl<'a> Paragraphs<'a> {
     fn new(
+        source: &'a str,
         target: &'a str,
         recorded: &'a RecordedParagraphs,
         rendered: &'a BTreeMap<u32, String>,
@@ -138,6 +145,8 @@ impl<'a> Paragraphs<'a> {
             .map(|(index, (at, _))| (at, index))
             .collect();
         Some(Self {
+            source,
+            source_paragraphs: paragraph_occurrences(source)?,
             target,
             recorded,
             rendered,
@@ -150,7 +159,7 @@ impl<'a> Paragraphs<'a> {
         })
     }
 
-    fn replacement_row(&self, target: Range<usize>) -> Option<String> {
+    fn replacement(&self, target: Range<usize>) -> Option<String> {
         let mut result = self.target[target.clone()].to_owned();
         for (start, entry) in self.target_entries.range(target.clone()).rev() {
             let Some(ordinal) = entry.and_then(|entry| self.recorded.order[entry]) else {
@@ -162,22 +171,13 @@ impl<'a> Paragraphs<'a> {
         }
         Some(result)
     }
-}
 
-fn cover_insertions(
-    result: &mut TableEdits,
-    paragraphs: &Paragraphs<'_>,
-    span: Range<usize>,
-) -> Option<()> {
-    for (_, entry) in paragraphs.target_entries.range(span) {
-        if let Some(entry) = entry
-            && let Some(index) = paragraphs.insertion_indices.get(entry)
-            && !result.inserted.insert(*index)
-        {
-            return None;
-        }
+    /// The paragraphs written in `target` that the source lacks, by their index among those.
+    fn insertions(&self, target: Range<usize>) -> impl Iterator<Item = usize> + '_ {
+        self.target_entries
+            .range(target)
+            .filter_map(|(_, entry)| self.insertion_indices.get(entry.as_ref()?).copied())
     }
-    Some(())
 }
 
 fn table_rank(name: &str) -> usize {
@@ -306,114 +306,720 @@ fn metadata_edits(
     Some(edits)
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Merge {
+    #[default]
+    None,
+    Restart,
+    Continue,
+}
+
+#[derive(Clone, Default)]
+struct Cell {
+    span: Range<usize>,
+    /// What follows its properties.
+    content: Range<usize>,
+    grid_span: String,
+    merge: Merge,
+}
+
+#[derive(Clone, Default)]
+struct Row {
+    span: Range<usize>,
+    /// The table's child holding it: the row itself or a content control around it.
+    child: Range<usize>,
+    /// Where its properties end.
+    cells_at: usize,
+    offsets: Vec<String>,
+    cells: Vec<Cell>,
+}
+
+impl Row {
+    /// Whether both rows place their cells the same way on the grid.
+    fn aligned(&self, other: &Row) -> bool {
+        self.offsets == other.offsets
+            && self.cells.len() == other.cells.len()
+            && self
+                .cells
+                .iter()
+                .zip(&other.cells)
+                .all(|(a, b)| a.aligned(b))
+    }
+
+    /// The cells the model holds: it leaves out those merged into the one above.
+    fn modelled(&self) -> impl Iterator<Item = &Cell> {
+        self.cells
+            .iter()
+            .filter(|cell| cell.merge != Merge::Continue)
+    }
+}
+
+impl Cell {
+    fn aligned(&self, other: &Cell) -> bool {
+        self.grid_span == other.grid_span && self.merge == other.merge
+    }
+}
+
+/// A table outside paragraphs, with the rows, cells and paragraphs that are its own, not those of
+/// a table nested in it.
+#[derive(Clone, Default)]
+struct Table {
+    span: Range<usize>,
+    rows: Vec<Row>,
+    own: BTreeSet<u32>,
+    /// Every paragraph in it, also in nested tables.
+    paragraphs: Range<u32>,
+}
+
+/// Where an element stands in the innermost table around it.
+#[derive(Clone, PartialEq)]
+enum Level {
+    /// In the table, within this child of it if any.
+    Table(Option<Range<usize>>),
+    Row,
+    RowProperties,
+    Cell,
+    CellProperties,
+    Paragraph,
+    Other,
+}
+
+fn tables(xml: &str) -> Option<Vec<Table>> {
+    let positions = xml_positions(xml)?;
+    let starts: Vec<usize> = positions
+        .paragraphs
+        .iter()
+        .map(|at| positions.elements[*at].1.start)
+        .collect();
+    let ordinal = |at: usize| starts.partition_point(|start| *start < at) as u32;
+    let value = |span: &Range<usize>| {
+        let element = &xml[span.clone()];
+        let tag = tags(element)?.into_iter().next()?;
+        attribute(&tag, "w:val").and_then(|range| unescaped(element, range))
+    };
+    let opened = |span: &Range<usize>| {
+        let mut quote = None;
+        let end = xml[span.clone()].bytes().position(|byte| {
+            match quote {
+                Some(open) if open == byte => quote = None,
+                None if matches!(byte, b'"' | b'\'') => quote = Some(byte),
+                _ => return quote.is_none() && byte == b'>',
+            }
+            false
+        })?;
+        Some(span.start + end + 1)
+    };
+    let mut found: Vec<Table> = Vec::new();
+    let mut places: Vec<(Option<usize>, Level)> = Vec::with_capacity(positions.elements.len());
+    for (name, span, parent) in &positions.elements {
+        let (table, level) =
+            parent.map_or((None, Level::Other), |parent: usize| places[parent].clone());
+        let mut place = (table, Level::Other);
+        if level == Level::Paragraph {
+            places.push((table, level));
+            continue;
+        }
+        if *name == "w:tbl" {
+            found.push(Table {
+                span: span.clone(),
+                paragraphs: ordinal(span.start)..ordinal(span.end),
+                ..Table::default()
+            });
+            places.push((Some(found.len() - 1), Level::Table(None)));
+            continue;
+        }
+        if *name == "w:p" {
+            if let Some(table) = table {
+                found[table].own.insert(ordinal(span.start));
+            }
+            places.push((table, Level::Paragraph));
+            continue;
+        }
+        if let Some(table) = table {
+            let rows = &mut found[table].rows;
+            let wrapper = matches!(*name, "w:sdt" | "w:sdtContent" | "w:customXml");
+            place.1 = match (*name, level) {
+                ("w:tr", Level::Table(child)) => {
+                    rows.push(Row {
+                        span: span.clone(),
+                        child: child.unwrap_or_else(|| span.clone()),
+                        cells_at: opened(span)?,
+                        ..Row::default()
+                    });
+                    Level::Row
+                }
+                (_, Level::Table(child)) if wrapper => {
+                    Level::Table(Some(child.unwrap_or_else(|| span.clone())))
+                }
+                ("w:trPr", Level::Row) => {
+                    rows.last_mut()?.cells_at = span.end;
+                    Level::RowProperties
+                }
+                ("w:tblPrEx", Level::Row) => {
+                    rows.last_mut()?.cells_at = span.end;
+                    Level::Other
+                }
+                ("w:tc", Level::Row) => {
+                    let end = span.end.checked_sub("</w:tc>".len())?;
+                    let start = opened(span)?;
+                    rows.last_mut()?.cells.push(Cell {
+                        span: span.clone(),
+                        content: start..end.max(start),
+                        ..Cell::default()
+                    });
+                    Level::Cell
+                }
+                (_, Level::Row) if wrapper => Level::Row,
+                ("w:gridBefore" | "w:gridAfter", Level::RowProperties) => {
+                    let offset = format!("{name}{:?}", value(span));
+                    rows.last_mut()?.offsets.push(offset);
+                    Level::Other
+                }
+                ("w:tcPr", Level::Cell) => {
+                    rows.last_mut()?.cells.last_mut()?.content.start = span.end;
+                    Level::CellProperties
+                }
+                ("w:gridSpan", Level::CellProperties) => {
+                    rows.last_mut()?.cells.last_mut()?.grid_span =
+                        value(span).filter(|value| value != "1").unwrap_or_default();
+                    Level::Other
+                }
+                ("w:vMerge", Level::CellProperties) => {
+                    rows.last_mut()?.cells.last_mut()?.merge = match value(span).as_deref() {
+                        Some("restart") => Merge::Restart,
+                        _ => Merge::Continue,
+                    };
+                    Level::Other
+                }
+                (_, Level::Cell) => Level::Cell,
+                _ => Level::Other,
+            };
+        }
+        places.push(place);
+    }
+    Some(found)
+}
+
+/// The table each of `patches` changes and the one written for it, unless it was deleted.
+fn located(
+    source: &str,
+    target: &str,
+    recorded: &RecordedParagraphs,
+    patches: &[S13TablePatch],
+) -> Option<Vec<(Table, Option<Table>)>> {
+    if patches.is_empty() {
+        return Some(Vec::new());
+    }
+    let source_tables = tables(source)?;
+    let target_tables = tables(target)?;
+    let written: BTreeMap<u32, u32> = recorded_entries(target, recorded)?
+        .into_iter()
+        .enumerate()
+        .filter_map(|(at, entry)| Some((recorded.order[entry?]?, at as u32)))
+        .collect();
+    let mut used = BTreeSet::new();
+    patches
+        .iter()
+        .map(|patch| {
+            let table = source_tables
+                .iter()
+                .find(|table| table.own.contains(&patch.ordinal))?;
+            if !used.insert(table.span.start) {
+                return None;
+            }
+            let targets = table
+                .own
+                .iter()
+                .filter_map(|ordinal| written.get(ordinal))
+                .map(|at| target_tables.iter().position(|table| table.own.contains(at)))
+                .collect::<Option<BTreeSet<_>>>()?;
+            let target = match (targets.len(), patch.after.is_null()) {
+                (0, true) => None,
+                (1, false) => Some(target_tables[*targets.first()?].clone()),
+                _ => return None,
+            };
+            Some((table.clone(), target))
+        })
+        .collect()
+}
+
+/// The source span of the table each of `patches` changes, and the span it was written at unless
+/// it was deleted.
 pub(super) fn patch_spans(
     source: &str,
     target: &str,
     recorded: &RecordedParagraphs,
     patches: &[S13TablePatch],
-) -> Option<Vec<(Range<usize>, Range<usize>)>> {
-    let mut result = Vec::new();
-    if patches.is_empty() {
+) -> Option<Vec<(Range<usize>, Option<Range<usize>>)>> {
+    Some(
+        located(source, target, recorded, patches)?
+            .into_iter()
+            .map(|(source, target)| (source.span, target.map(|table| table.span)))
+            .collect(),
+    )
+}
+
+/// The source ordinals of the paragraphs in each table that `patches` give other cells.
+pub(super) fn patched_paragraphs(
+    source: &str,
+    patches: &[S13TablePatch],
+) -> Option<Vec<Range<u32>>> {
+    if patches.iter().all(keeps_cells) {
+        return Some(Vec::new());
+    }
+    let tables = tables(source)?;
+    Some(
+        patches
+            .iter()
+            .filter(|patch| !keeps_cells(patch))
+            .filter_map(|patch| tables.iter().find(|table| table.own.contains(&patch.ordinal)))
+            .map(|table| table.paragraphs.clone())
+            .collect(),
+    )
+}
+
+/// Whether the table still holds the same cells in the same places.
+fn keeps_cells(patch: &S13TablePatch) -> bool {
+    let cells = |table: &Value| -> Option<Vec<Vec<String>>> {
+        let rows = table["rows"].as_array()?.iter();
+        rows.map(|row| Some(stories(row)?.into_iter().map(str::to_owned).collect()))
+            .collect()
+    };
+    cells(&patch.before).is_some_and(|before| Some(before) == cells(&patch.after))
+}
+
+/// The paragraphs of the tables whose cells changed, which are written with their table.
+#[derive(Default)]
+pub(super) struct Restructured {
+    paragraphs: Vec<Range<u32>>,
+    /// Those the source lacks, by their index among the recorded ones.
+    pub inserted: BTreeSet<usize>,
+}
+
+impl Restructured {
+    pub fn holds(&self, ordinal: u32) -> bool {
+        self.paragraphs.iter().any(|table| table.contains(&ordinal))
+    }
+}
+
+pub(super) fn restructured(
+    source: &str,
+    target: &str,
+    recorded: &RecordedParagraphs,
+    patches: &[S13TablePatch],
+) -> Option<Restructured> {
+    let mut result = Restructured::default();
+    if patches.iter().all(keeps_cells) {
         return Some(result);
     }
-    let source_tables = simple_table_spans(source)?;
-    let target_tables = simple_table_spans(target)?;
-    let source_paragraphs = paragraph_occurrences(source)?;
-    let target_paragraphs = paragraph_occurrences(target)?;
-    let entries = recorded_entries(target, recorded)?;
-    let mut used = BTreeSet::new();
-    for patch in patches {
-        let occurrence = source_paragraphs.get(patch.ordinal as usize)?;
-        let table = source_tables
-            .iter()
-            .position(|span| span.contains(&occurrence.tag.start))?;
-        if !used.insert(table) {
-            return None;
+    let rendered = BTreeMap::new();
+    let paragraphs = Paragraphs::new(source, target, recorded, &rendered)?;
+    for (patch, (table, written)) in patches
+        .iter()
+        .zip(located(source, target, recorded, patches)?)
+    {
+        if keeps_cells(patch) {
+            continue;
         }
-        let source_span = &source_tables[table];
-        let mut targets = BTreeSet::new();
-        for (paragraph, entry) in target_paragraphs.iter().zip(&entries) {
-            let Some(ordinal) = entry.and_then(|entry| recorded.order[entry]) else {
-                continue;
-            };
-            if source_span.contains(&source_paragraphs.get(ordinal as usize)?.tag.start) {
-                targets.insert(
-                    target_tables
-                        .iter()
-                        .position(|span| span.contains(&paragraph.tag.start))?,
-                );
-            }
+        result.paragraphs.push(table.paragraphs);
+        if let Some(written) = written {
+            result.inserted.extend(paragraphs.insertions(written.span));
         }
-        if targets.len() != 1 {
-            return None;
-        }
-        let target_span = &target_tables[*targets.first()?];
-        result.push((source_span.clone(), target_span.clone()));
     }
     Some(result)
 }
 
+/// The edits for a table that holds the same cells as before.
+fn patch_cells(
+    paragraphs: &Paragraphs<'_>,
+    patch: &S13TablePatch,
+    source_span: &Range<usize>,
+    target_span: &Range<usize>,
+) -> Option<TableEdits> {
+    let mut result = TableEdits::default();
+    let (source, target) = (paragraphs.source, paragraphs.target);
+    let old_xml = &source[source_span.clone()];
+    let new_xml = &target[target_span.clone()];
+    let old_rows = named(old_xml, "w:tr")?;
+    let new_rows = named(new_xml, "w:tr")?;
+    let before = patch.before["rows"].as_array()?;
+    let after = patch.after["rows"].as_array()?;
+    if old_rows.len() != before.len()
+        || new_rows.len() != after.len()
+        || before.len() != after.len()
+    {
+        return None;
+    }
+    for (at, before) in before.iter().enumerate() {
+        let cells = stories(before)?.len();
+        if named(&old_xml[old_rows[at].clone()], "w:tc")?.len() != cells
+            || named(&new_xml[new_rows[at].clone()], "w:tc")?.len() != cells
+        {
+            return None;
+        }
+    }
+    let metadata = metadata_edits(old_xml, new_xml, source_span.start, patch)?;
+    result.edits.extend(metadata);
+    for (at, row) in new_rows.iter().enumerate() {
+        if before[at] == after[at] {
+            continue;
+        }
+        let target_row = target_span.start + row.start..target_span.start + row.end;
+        let source_row =
+            source_span.start + old_rows[at].start..source_span.start + old_rows[at].end;
+        let reason = row_reason(&before[at], &after[at]);
+        for paragraph in &paragraphs.source_paragraphs {
+            if source_row.contains(&paragraph.tag.start) {
+                result.paragraphs.insert(paragraph.ordinal);
+            }
+        }
+        result
+            .inserted
+            .extend(paragraphs.insertions(target_row.clone()));
+        result
+            .reasons
+            .push(reason.unwrap_or_else(|| "table:properties".to_owned()));
+        let xml = paragraphs.replacement(target_row)?;
+        if xml != source[source_row.clone()] {
+            result.edits.push((source_row, 2, xml));
+        }
+    }
+    Some(result)
+}
+
+fn applied(source: &str, range: Range<usize>, mut edits: Vec<Edit>) -> Option<String> {
+    edits.sort_by_key(|(span, rank, _)| (span.start, *rank));
+    let mut output = String::with_capacity(range.len());
+    let mut cursor = range.start;
+    for (span, _, xml) in edits {
+        output.push_str(source.get(cursor..span.start)?);
+        output.push_str(&xml);
+        cursor = span.end;
+    }
+    output.push_str(source.get(cursor..range.end)?);
+    Some(output)
+}
+
+/// Whether both cells are written with the same properties: a fill neither changed since the
+/// source comes from the table style, which gives it by position.
+fn same_properties(before: &Value, after: &Value) -> bool {
+    let fill = ["backgroundColor", "_originalResolvedFill"];
+    let kept = |cell: &Value| cell["tcPr"][fill[0]] == cell["tcPr"][fill[1]];
+    let ignored: &[&str] = if kept(before) && kept(after) {
+        &fill
+    } else {
+        &[]
+    };
+    before["tcPr"] == after["tcPr"]
+        || (before["tcPr"].is_object()
+            && after["tcPr"].is_object()
+            && changed_key(&before["tcPr"], &after["tcPr"], ignored).is_none())
+}
+
+/// Writes a table whose cells changed, keeping the source of every row and cell that did not.
+struct Rewriter<'a> {
+    paragraphs: &'a Paragraphs<'a>,
+    removed: &'a BTreeSet<u32>,
+    /// The edits of the tables written so far, nested ones first.
+    edits: Vec<Edit>,
+    /// The spans of those tables in the source and as written.
+    done: Vec<(Range<usize>, Range<usize>)>,
+}
+
+impl Rewriter<'_> {
+    /// `range` of the source with its paragraphs and nested tables as they are written.
+    fn render(&mut self, range: Range<usize>) -> Option<String> {
+        let source = self.paragraphs.source;
+        let (mut edits, rest): (Vec<Edit>, Vec<Edit>) = std::mem::take(&mut self.edits)
+            .into_iter()
+            .partition(|(span, _, _)| range.start <= span.start && span.end <= range.end);
+        self.edits = rest;
+        let nested: Vec<_> = edits.iter().map(|(span, _, _)| span.clone()).collect();
+        let occurrences = &self.paragraphs.source_paragraphs;
+        let first = occurrences.partition_point(|at| at.tag.start < range.start);
+        for paragraph in &occurrences[first..] {
+            if paragraph.tag.start >= range.end {
+                break;
+            }
+            let Some(xml) = self.paragraphs.rendered.get(&paragraph.ordinal) else {
+                continue;
+            };
+            let start = paragraph.tag.start;
+            if nested.iter().any(|span| span.contains(&start)) {
+                continue;
+            }
+            let end = start + element_span(&source[start..], &[])?.end;
+            if source[start..end] != *xml {
+                edits.push((start..end, 2, xml.clone()));
+            }
+        }
+        applied(source, range, edits)
+    }
+
+    /// Whether the cell was written with the paragraphs it holds in the source.
+    fn same_paragraphs(&self, old: &Cell, new: &Cell) -> bool {
+        let paragraphs = self.paragraphs;
+        let occurrences = &paragraphs.source_paragraphs;
+        let first = occurrences.partition_point(|at| at.tag.start < old.span.start);
+        let source = occurrences[first..]
+            .iter()
+            .take_while(|paragraph| paragraph.tag.start < old.span.end)
+            .filter(|paragraph| {
+                (paragraphs.rendered.contains_key(&paragraph.ordinal)
+                    || self.removed.contains(&paragraph.ordinal))
+                    && !(self.done.iter()).any(|(span, _)| span.contains(&paragraph.tag.start))
+            })
+            .map(|paragraph| Some(paragraph.ordinal));
+        let written = paragraphs
+            .target_entries
+            .range(new.span.clone())
+            .filter(|(start, _)| !self.done.iter().any(|(_, span)| span.contains(start)))
+            .filter_map(|(_, entry)| Some(paragraphs.recorded.order[(*entry)?]));
+        source.eq(written)
+    }
+
+    fn row(
+        &mut self,
+        old: (&Row, &Value),
+        new: (&Row, &Value),
+        cells: &BTreeMap<&str, (&Cell, &Value)>,
+    ) -> Option<String> {
+        let paragraphs = self.paragraphs;
+        let ((old, before), (new, after)) = (old, new);
+        let values = after["cells"].as_array()?;
+        let kept: Vec<_> = new
+            .modelled()
+            .zip(values)
+            .map(|(cell, value)| {
+                let (source, before) = *cells.get(value["story"].as_str()?)?;
+                self.same_paragraphs(source, cell).then_some((
+                    source,
+                    source.aligned(cell) && same_properties(before, value),
+                ))
+            })
+            .collect();
+        let same_row = before["trPr"] == after["trPr"];
+        if same_row
+            && old.aligned(new)
+            && stories(before)? == stories(after)?
+            && kept.iter().all(|cell| cell.is_some_and(|(_, same)| same))
+        {
+            return self.render(old.span.clone());
+        }
+        let mut output = if same_row {
+            paragraphs.source[old.span.start..old.cells_at].to_owned()
+        } else {
+            paragraphs.target[new.span.start..new.cells_at].to_owned()
+        };
+        let mut kept = kept.into_iter();
+        for cell in &new.cells {
+            let source = if cell.merge == Merge::Continue {
+                None
+            } else {
+                kept.next()?
+            };
+            output.push_str(&match source {
+                Some((source, true)) => self.render(source.span.clone())?,
+                Some((source, false)) => format!(
+                    "{}{}</w:tc>",
+                    &paragraphs.target[cell.span.start..cell.content.start],
+                    self.render(source.content.clone())?
+                ),
+                None => paragraphs.replacement(cell.span.clone())?,
+            });
+        }
+        output.push_str("</w:tr>");
+        Some(output)
+    }
+
+    fn table(&mut self, patch: &S13TablePatch, old: &Table, new: &Table) -> Option<Vec<Edit>> {
+        let paragraphs = self.paragraphs;
+        let source = paragraphs.source;
+        let before = patch.before["rows"].as_array()?;
+        let after = patch.after["rows"].as_array()?;
+        let modelled = |rows: &[Row], values: &[Value]| {
+            rows.len() == values.len()
+                && rows.iter().zip(values).all(|(row, value)| {
+                    stories(value).is_some_and(|cells| cells.len() == row.modelled().count())
+                })
+        };
+        if !modelled(&old.rows, before) || !modelled(&new.rows, after) {
+            return None;
+        }
+        let mut edits = metadata_edits(
+            &source[old.span.clone()],
+            &paragraphs.target[new.span.clone()],
+            old.span.start,
+            patch,
+        )?;
+        let mut cells = BTreeMap::new();
+        let mut homes = BTreeMap::new();
+        for (at, (row, value)) in old.rows.iter().zip(before).enumerate() {
+            for ((cell, value), story) in row
+                .modelled()
+                .zip(value["cells"].as_array()?)
+                .zip(stories(value)?)
+            {
+                cells.insert(story, (cell, value));
+                homes.insert(story, at);
+            }
+        }
+        let mut free: BTreeSet<usize> = (0..old.rows.len()).collect();
+        let mut origins = after
+            .iter()
+            .map(|row| {
+                let homes = stories(row)?.into_iter().filter_map(|story| homes.get(story));
+                Some(homes.copied().find(|home| free.remove(home)))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        if before.len() == after.len() {
+            for (at, origin) in origins.iter_mut().enumerate() {
+                if origin.is_none() && free.remove(&at) {
+                    *origin = Some(at);
+                }
+            }
+        }
+        let rows = origins
+            .iter()
+            .enumerate()
+            .map(|(at, origin)| match origin {
+                Some(origin) => self.row(
+                    (&old.rows[*origin], &before[*origin]),
+                    (&new.rows[at], &after[at]),
+                    &cells,
+                ),
+                None => paragraphs.replacement(new.rows[at].span.clone()),
+            })
+            .collect::<Option<Vec<_>>>()?;
+        if origins.iter().flatten().is_sorted() {
+            for &at in &free {
+                let child = &old.rows[at].child;
+                let shared = (old.rows.iter().enumerate())
+                    .any(|(other, row)| row.child == *child && !free.contains(&other));
+                let span = if shared { &old.rows[at].span } else { child };
+                if edits.iter().all(|(edit, _, _)| edit != span) {
+                    edits.push((span.clone(), 2, String::new()));
+                }
+            }
+            let mut place = old.rows.first()?.child.start;
+            for (at, (origin, xml)) in origins.iter().zip(rows).enumerate() {
+                let Some(origin) = origin.map(|origin| &old.rows[origin]) else {
+                    edits.push((place..place, 1, xml));
+                    continue;
+                };
+                if source[origin.span.clone()] != xml {
+                    edits.push((origin.span.clone(), 2, xml));
+                }
+                let next = origins[at + 1..].iter().flatten().next();
+                place = if next.is_some_and(|next| old.rows[*next].child == origin.child) {
+                    origin.span.end
+                } else {
+                    origin.child.end
+                };
+            }
+            return Some(edits);
+        }
+        // Rows in another order move with the content control around them, if it holds one row.
+        if old
+            .rows
+            .windows(2)
+            .any(|pair| pair[0].child == pair[1].child)
+        {
+            return None;
+        }
+        let mut output = String::new();
+        let mut rows = origins.iter().zip(rows);
+        let mut write = |output: &mut String| {
+            let Some((origin, xml)) = rows.next() else {
+                return false;
+            };
+            match origin.map(|origin| &old.rows[origin]) {
+                Some(row) => {
+                    output.push_str(&source[row.child.start..row.span.start]);
+                    output.push_str(&xml);
+                    output.push_str(&source[row.span.end..row.child.end]);
+                }
+                None => output.push_str(&xml),
+            }
+            true
+        };
+        for (at, row) in old.rows.iter().enumerate() {
+            write(&mut output);
+            if let Some(next) = old.rows.get(at + 1) {
+                output.push_str(&source[row.child.end..next.child.start]);
+            }
+        }
+        while write(&mut output) {}
+        let region = old.rows.first()?.child.start..old.rows.last()?.child.end;
+        edits.push((region, 2, output));
+        Some(edits)
+    }
+}
+
+/// The edits for the tables `patches` change, none of which touches a byte outside its table.
 pub(super) fn patch_tables(
     source: &str,
     target: &str,
     recorded: &RecordedParagraphs,
     patches: &[S13TablePatch],
     rendered: &BTreeMap<u32, String>,
+    removed: &BTreeSet<u32>,
 ) -> Option<TableEdits> {
     let mut result = TableEdits::default();
     if patches.is_empty() {
         return Some(result);
     }
-    let spans = patch_spans(source, target, recorded, patches)?;
-    let source_paragraphs = paragraph_occurrences(source)?;
-    let paragraphs = Paragraphs::new(target, recorded, rendered)?;
-    for (patch, (source_span, target_span)) in patches.iter().zip(&spans) {
-        let old_xml = &source[source_span.clone()];
-        let new_xml = &target[target_span.clone()];
-        let old_rows = named(old_xml, "w:tr")?;
-        let new_rows = named(new_xml, "w:tr")?;
-        let before = patch.before["rows"].as_array()?;
-        let after = patch.after["rows"].as_array()?;
-        if old_rows.len() != before.len()
-            || new_rows.len() != after.len()
-            || before.len() != after.len()
+    let paragraphs = Paragraphs::new(source, target, recorded, rendered)?;
+    let simple = simple_table_spans(source)?;
+    let mut tables: Vec<_> = patches
+        .iter()
+        .zip(located(source, target, recorded, patches)?)
+        .collect();
+    // A nested table starts behind the one around it, which takes its edits over.
+    tables.sort_by_key(|(_, (table, _))| std::cmp::Reverse(table.span.start));
+    let mut rewriter = Rewriter {
+        paragraphs: &paragraphs,
+        removed,
+        edits: Vec::new(),
+        done: Vec::new(),
+    };
+    for (patch, (old, new)) in &tables {
+        if let Some(new) = new
+            && keeps_cells(patch)
+            && simple.contains(&old.span)
+            && let Some(patched) = patch_cells(&paragraphs, patch, &old.span, &new.span)
         {
+            result.paragraphs.extend(patched.paragraphs);
+            result.inserted.extend(patched.inserted);
+            result.reasons.extend(patched.reasons);
+            rewriter.edits.extend(patched.edits);
+            continue;
+        }
+        let edits = match new {
+            Some(new) => match rewriter.table(patch, old, new) {
+                Some(edits) => edits,
+                None => {
+                    let xml = paragraphs.replacement(new.span.clone())?;
+                    vec![(old.span.clone(), 2, xml)]
+                }
+            },
+            None => vec![(old.span.clone(), 2, String::new())],
+        };
+        rewriter
+            .edits
+            .retain(|(span, _, _)| span.start < old.span.start || span.end > old.span.end);
+        let written = applied(source, old.span.clone(), edits.clone())?;
+        if !keeps_table_ranges(&source[old.span.clone()], &written)? {
             return None;
         }
-        for (at, (before, after)) in before.iter().zip(after).enumerate() {
-            let old_cells = stories(before)?;
-            let new_cells = stories(after)?;
-            if !new_cells.iter().all(|story| old_cells.contains(story))
-                || named(&old_xml[old_rows[at].clone()], "w:tc")?.len() != old_cells.len()
-                || named(&new_xml[new_rows[at].clone()], "w:tc")?.len() != new_cells.len()
-            {
-                return None;
-            }
+        rewriter.edits.extend(edits);
+        result.paragraphs.extend(old.paragraphs.clone());
+        if let Some(new) = new {
+            result.inserted.extend(paragraphs.insertions(new.span.clone()));
         }
-        let metadata = metadata_edits(old_xml, new_xml, source_span.start, patch)?;
-        result.edits.extend(metadata);
-        for (at, row) in new_rows.iter().enumerate() {
-            if before[at] == after[at] {
-                continue;
-            }
-            let target_row = target_span.start + row.start..target_span.start + row.end;
-            let source_row =
-                source_span.start + old_rows[at].start..source_span.start + old_rows[at].end;
-            let reason = row_reason(&before[at], &after[at]);
-            for paragraph in &source_paragraphs {
-                if source_row.contains(&paragraph.tag.start) {
-                    result.paragraphs.insert(paragraph.ordinal);
-                }
-            }
-            cover_insertions(&mut result, &paragraphs, target_row.clone())?;
-            result
-                .reasons
-                .push(reason.unwrap_or_else(|| "table:properties".to_owned()));
-            let xml = paragraphs.replacement_row(target_row)?;
-            if xml != source[source_row.clone()] {
-                result.edits.push((source_row, 2, xml));
-            }
-        }
+        let new = new.as_ref().map_or(0..0, |new| new.span.clone());
+        rewriter.done.push((old.span.clone(), new));
     }
+    result.edits = rewriter.edits;
     Some(result)
 }

@@ -294,6 +294,16 @@ fn save_with_base_fallback(xml: &str, doc: &EditingDoc, model: Value) -> (String
     actual
 }
 
+/// Saves and asserts that the first table alone was written, with every other byte as it was.
+fn save_rewriting_the_table(xml: &str, doc: &EditingDoc, model: Value) -> (String, Vec<String>) {
+    let actual = save(xml, doc, model);
+    let start = xml.find("<w:tbl>").unwrap();
+    let end = xml.find("<w:tbl><w:tblPr><w:tblCaption").unwrap();
+    assert!(actual.0.starts_with(&xml[..start]), "{}", actual.0);
+    assert!(actual.0.ends_with(&xml[end..]), "{}", actual.0);
+    actual
+}
+
 fn save_with_base_row_splice(xml: &str, doc: &EditingDoc, model: Value) -> (String, Vec<String>) {
     let mut entry = save_entry(doc).unwrap();
     entry["tablePatches"] = json!([]);
@@ -1827,4 +1837,97 @@ fn touched_parts_of_one_save_come_sorted_by_path() {
         "word/document.xml",
     ];
     assert_eq!(paths, expected, "{touched:?}");
+}
+
+fn set_rows(doc: &EditingDoc, rows: &Value) {
+    let rows = Any::from_json(&rows.to_string()).unwrap();
+    doc.set_embed_attrs(
+        &ctx(),
+        Position::new("body", 0),
+        vec![("rows".to_owned(), rows)],
+    )
+    .unwrap();
+}
+
+#[test]
+fn reordered_rows_move_with_their_source_bytes() {
+    let rows: Vec<_> = (1..=3)
+        .map(|id| {
+            formatted_row(id, ["abc", "def", "ghi"][id as usize - 1], 300, "112233")
+                .replace("<w:trPr>", "<w:tblPrEx><w:tblW w:w=\"9\"/></w:tblPrEx><w:trPr>")
+                .replace("<w:r ", "<w:permStart w:id=\"4\"/><w:permEnd w:id=\"4\"/><w:r ")
+                .replace("w:id=\"4\"", &format!("w:id=\"{id}\""))
+        })
+        .collect();
+    let xml = table_document(&rows.concat(), 1);
+    let (doc, mut model) = open(&xml);
+    let payload = doc.table_payload(&TableLocator::new("body", 0)).unwrap();
+    let mut live = serde_json::to_value(&payload["rows"]).unwrap();
+    live.as_array_mut().unwrap().rotate_right(1);
+    set_rows(&doc, &live);
+    model["content"][0]["rows"]
+        .as_array_mut()
+        .unwrap()
+        .rotate_right(1);
+    let (output, warnings) = save(&xml, &doc, model);
+    let moved = [&rows[2][..], &rows[0], &rows[1]].concat();
+    assert_eq!(output, xml.replace(&rows.concat(), &moved));
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn a_column_insertion_keeps_suggested_rows_and_comments() {
+    let marked = concat!(
+        r#"<w:p w14:paraId="00000002"><w:commentRangeStart w:id="7"/>"#,
+        r#"<w:r><w:t>def</w:t></w:r><w:commentRangeEnd w:id="7"/>"#,
+        r#"<w:r><w:commentReference w:id="7"/></w:r></w:p>"#,
+    );
+    let suggested = r#"<w:trPr><w:ins w:id="5" w:author="Ada" w:date="2026-01-01T00:00:00Z"/></w:trPr>"#;
+    let xml = table_document(
+        &format!(
+            "<w:tr>{}</w:tr><w:tr>{suggested}{}</w:tr>",
+            table_cell("", &paragraph(1, "abc")),
+            table_cell("", marked),
+        ),
+        1,
+    );
+    let (doc, mut model) = open(&xml);
+    let receipt = doc
+        .insert_column(&ctx(), &CellLoc::new("body", 0, 0, 0), true)
+        .unwrap();
+    for (row, id) in receipt.new_para_ids.iter().enumerate() {
+        let receipt = docx_edit::TableReceipt {
+            new_para_ids: vec![id.clone()],
+            ..receipt.clone()
+        };
+        let mut added =
+            inserted_model_row(&doc, model["content"][0]["rows"][row].clone(), &receipt);
+        model["content"][0]["rows"][row]["cells"]
+            .as_array_mut()
+            .unwrap()
+            .push(added["cells"][0].take());
+    }
+    model["content"][0]["columnWidths"] = json!([2000, 2000]);
+    let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
+    assert!(output.contains(suggested), "{output}");
+    assert!(output.contains(marked), "{output}");
+    assert_eq!(output.matches("<w:tc>").count(), 5);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn a_deleted_table_a_comment_reaches_out_of_uses_the_base_story_fallback() {
+    let start = paragraph(1, "abc").replace("<w:r ", r#"<w:commentRangeStart w:id="7"/><w:r "#);
+    let end = paragraph(91, "tail").replace(
+        "</w:p>",
+        r#"<w:commentRangeEnd w:id="7"/><w:r><w:commentReference w:id="7"/></w:r></w:p>"#,
+    );
+    let xml = table_document(&format!("<w:tr>{}</w:tr>", table_cell("", &start)), 1)
+        .replace(&paragraph(91, "tail"), &end);
+    let (doc, mut model) = open(&xml);
+    doc.delete_table(&ctx(), &TableLocator::new("body", 0))
+        .unwrap();
+    model["content"].as_array_mut().unwrap().remove(0);
+    let (output, _) = save_with_base_fallback(&xml, &doc, model);
+    assert!(!output.contains("abc"), "{output}");
 }
