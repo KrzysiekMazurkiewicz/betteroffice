@@ -1,9 +1,9 @@
 // @betteroffice/docx declaration yrs/residentCommandTables.d.ts
 // Regenerate: bun scripts/api-surface.ts --write docx
 import type { YrsCellLoc, YrsLoc, YrsTableLoc, YrsTableRange } from './index';
-import { type TableCellAnchor } from './storyPlainText';
-import type { DocxCommandIntent, DocxCommandSelection, DocxRowFormat, DocxWorkerCommandEngine, DocxWorkerCommandState } from './residentCommandProtocol';
-export type TableCommandKind = 'autoFitTable' | 'insertTableRow' | 'insertTableColumn' | 'deleteTableRow' | 'deleteTableColumn' | 'deleteTable' | 'mergeTableCells' | 'splitTableCell' | 'setTableCellShading' | 'setTableBorders' | 'setTableProperties' | 'setTableHeaderRows';
+import { type TableCellAnchor, type TablePayload } from './storyPlainText';
+import type { DocxCommandIntent, DocxCommandSelection, DocxRowFormat, DocxWorkerCommandEngine, DocxWorkerCommandState, TableSplitRefusal } from './residentCommandProtocol';
+export type TableCommandKind = 'autoFitTable' | 'insertTableRow' | 'insertTableColumn' | 'deleteTableRow' | 'deleteTableColumn' | 'deleteTable' | 'mergeTableCells' | 'splitTableCell' | 'splitTable' | 'setTableCellShading' | 'setTableBorders' | 'setTableProperties' | 'setTableHeaderRows';
 export type TableCommandIntent = Extract<DocxCommandIntent, {
     kind: TableCommandKind;
 }>;
@@ -43,6 +43,10 @@ export declare function preflightTableCommand(engine: DocxWorkerCommandEngine, c
 } | {
     reason: string;
 };
+/** Halves of a floating table would overlap, and a field owns the table in its result. */
+export declare function tableSplitRefusal(payload: TablePayload & {
+    blockId?: unknown;
+}): TableSplitRefusal | null;
 /** @internal `range` widened to hold whole every cell it touches, as the engine widens it. One slot stays one slot. */
 export declare function wholeCellRange(anchors: readonly TableCellAnchor[], range: YrsTableRange): YrsTableRange;
 export declare function syncCellSelectionWithCaret(engine: DocxWorkerCommandEngine, story: string): void;

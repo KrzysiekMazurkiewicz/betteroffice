@@ -228,6 +228,8 @@ export type ResidentEngineSession = Pick<
   /** Grid widths that fit a table to its content: empty when it already is, `null` until the current document is laid out. */
   fittedColumnWidths(table: YrsTableLoc): number[] | null;
   fitTableColumns(table: YrsTableLoc, widths: readonly number[]): YrsTableReceipt;
+  /** Splits a table above `row` in one transaction. Internal: a concurrent edit could repeat or lose rows, so collaboration never reaches it. */
+  splitTable(table: YrsTableLoc, row: number): YrsTableReceipt;
   splitSection(at: YrsLoc, properties: SectionProperties, start: NonNullable<SectionProperties['sectionStart']>): YrsLoc;
   /**
    * Display ranges of the paragraphs, tables and block controls of `root` that `ranges` touch.
@@ -1040,6 +1042,11 @@ function residentEngineSession(clientId: number): ResidentEngineSession {
     }),
     splitCell: (at, rows, columns) => applyCommandMutation(at.story, () => {
       const receipt = JSON.parse(session.split_cell(JSON.stringify(at), rows, columns));
+      markProjectionStories([...receipt.changedStoryIds, ...receipt.createdStoryIds, ...receipt.deletedStoryIds]);
+      return receipt;
+    }),
+    splitTable: (table, row) => applyCommandMutation(table.story, () => {
+      const receipt = JSON.parse(session.split_table(JSON.stringify(table), row));
       markProjectionStories([...receipt.changedStoryIds, ...receipt.createdStoryIds, ...receipt.deletedStoryIds]);
       return receipt;
     }),

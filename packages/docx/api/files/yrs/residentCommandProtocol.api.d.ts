@@ -91,6 +91,7 @@ export interface DocxTableCellPatch {
     noWrap?: boolean;
     verticalAlign?: 'top' | 'center' | 'bottom';
 }
+export type TableSplitRefusal = 'floating-table' | 'field-result-table';
 export interface DocxCommandTableContext {
     story: string;
     tableIndex: number;
@@ -109,6 +110,8 @@ export interface DocxCommandTableContext {
         first: number;
         last: number;
     };
+    /** Why {@link DocxCommandPayloads.splitTable} refuses this table. */
+    splitTableRefusal?: TableSplitRefusal;
     rowSpan?: number;
     columnSpan?: number;
     justification?: string;
@@ -522,6 +525,11 @@ export interface DocxCommandPayloads {
         rows: number;
         columns: number;
     };
+    /**
+     * Starts a second table at the selected row, an empty paragraph after the first. Refused as
+     * `unsupported-collaboration` in a shared document, where a concurrent edit could repeat or lose rows.
+     */
+    splitTable: DocxSelectionIntent;
     setTableCellShading: DocxSelectionIntent & {
         color: string | null;
     };
