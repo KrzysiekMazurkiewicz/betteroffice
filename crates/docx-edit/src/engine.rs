@@ -2006,6 +2006,25 @@ fn wraps_at_right_margin(block: &LayoutBlock) -> bool {
         && docx_layout::cell_layout::is_right_aligned_float(table))
 }
 
+/// Whether any section of the body can have more than one column.
+fn flows_in_columns<'a>(
+    blocks: impl Iterator<Item = &'a LayoutBlock>,
+    options: &docx_layout::types::LayoutOptions,
+    regions: &DocumentRegions,
+) -> bool {
+    let breaks = blocks.filter_map(|block| match block {
+        LayoutBlock::SectionBreak(section) => section.columns.as_ref(),
+        _ => None,
+    });
+    regions
+        .sections
+        .iter()
+        .filter_map(|section| section.columns.as_ref())
+        .chain(options.columns.as_ref())
+        .chain(breaks)
+        .any(|columns| columns.count > 1.0)
+}
+
 /// Whether wrapping stabilization can remeasure these blocks.
 fn flow_wrapping_remeasures<'a>(
     blocks: impl Iterator<Item = &'a LayoutBlock> + Clone,
@@ -2015,7 +2034,8 @@ fn flow_wrapping_remeasures<'a>(
     blocks
         .clone()
         .any(|block| matches!(block, LayoutBlock::Shape(shape) if wraps_by_page_side(shape)))
-        || blocks.clone().any(wraps_at_right_margin)
+        || (blocks.clone().any(wraps_at_right_margin)
+            && flows_in_columns(blocks.clone(), options, regions))
         || unequal_column_blocks(blocks.clone(), options, regions).contains(&true)
         || continuous_pictures(blocks, options)
 }
@@ -2260,9 +2280,45 @@ fn probe_unframed_pictures(
     })
 }
 
-/// Re-measures the body until page-side shape offsets, unequal column widths
-/// and the frames of pictures in continuous sections are those its blocks were
-/// measured in. `pictures` holds the frames the pictures were measured in, and
+/// The page-side shape offsets, column widths, column width bands and float
+/// frames a wrap phase measures the body in.
+type WrapState = (
+    BTreeMap<usize, f64>,
+    Vec<f64>,
+    BTreeMap<usize, Vec<ColumnWidthBand>>,
+    Vec<TableMeasurementFrame>,
+);
+
+/// Orders wrap states, those with floats in later columns last.
+fn wrap_state_key((offsets, widths, bands, frames): &WrapState) -> Vec<f64> {
+    frames
+        .iter()
+        .flat_map(|frame| {
+            let [x, width, left, content] = frame.horizontal_frame.map_or([0.0; 4], |frame| {
+                [
+                    frame.column_x,
+                    frame.column_width,
+                    frame.margin_left,
+                    frame.content_width,
+                ]
+            });
+            [x, width, left, content, frame.page_width.unwrap_or(0.0)]
+        })
+        .chain(offsets.iter().flat_map(|(&index, &x)| [index as f64, x]))
+        .chain(widths.iter().copied())
+        .chain(bands.iter().flat_map(|(&index, bands)| {
+            bands
+                .iter()
+                .flat_map(move |band| [index as f64, band.top, band.bottom, band.width])
+        }))
+        .collect()
+}
+
+/// Re-measures the body until page-side shape offsets, unequal column widths,
+/// the columns of right aligned tables and the frames of pictures in continuous
+/// sections are those its blocks were measured in. Wrapping that never settles
+/// keeps one state of its cycle, the same wherever the cycle was entered, or the
+/// last phase's. `pictures` holds the frames the pictures were measured in, and
 /// on return the frames they settled in.
 fn stabilize_flow_wrapping<F>(
     input: &mut LayoutInput,
@@ -2351,16 +2407,12 @@ where
     let geometry = initial_float_page_geometry(input, regions);
     let mut previous_offsets = BTreeMap::new();
     let mut previous_bands = BTreeMap::new();
-    let mut visited = if has_unequal || has_continuous_floats {
-        vec![(
-            previous_offsets.clone(),
-            widths.clone(),
-            previous_bands.clone(),
-            table_wrap_frames.clone(),
-        )]
-    } else {
-        Vec::new()
-    };
+    let mut visited: Vec<WrapState> = vec![(
+        previous_offsets.clone(),
+        widths.clone(),
+        previous_bands.clone(),
+        table_wrap_frames.clone(),
+    )];
     let picture_indices = if has_continuous_floats {
         input
             .measured
@@ -2397,7 +2449,7 @@ where
         let mut next_widths = widths.clone();
         let mut bands =
             placed_column_measurement_frames(input, &layout, &recorded, &unequal, &mut next_widths);
-        let offsets = shapes
+        let mut offsets = shapes
             .iter()
             .filter_map(|(index, id)| {
                 layout
@@ -2446,9 +2498,10 @@ where
                         && *seen_bands == bands
                         && *seen_frames == next_wrap_frames
                 });
-        let accept =
+        let mut accept =
             has_unequal && !frames_changed && (repeated.is_some() || phase + 1 == max_phases);
-        if let Some(first) = repeated.filter(|_| has_continuous_floats && !has_unequal) {
+        let mut cycle = repeated.filter(|_| !accept);
+        if let Some(first) = cycle.filter(|_| has_continuous_floats && !has_unequal) {
             let cycling = picture_indices
                 .iter()
                 .copied()
@@ -2458,16 +2511,16 @@ where
                         .any(|(_, _, _, frames)| frames[*index] != next_wrap_frames[*index])
                 })
                 .collect::<Vec<_>>();
-            if cycling.is_empty() {
-                break;
+            if !cycling.is_empty() {
+                for index in cycling {
+                    pinned.insert(index);
+                    next_wrap_frames[index].horizontal_frame = None;
+                    next_wrap_frames[index].page_width = None;
+                }
+                visited.clear();
+                recovery += PIN_RECOVERY_PHASES;
+                cycle = None;
             }
-            for index in cycling {
-                pinned.insert(index);
-                next_wrap_frames[index].horizontal_frame = None;
-                next_wrap_frames[index].page_width = None;
-            }
-            visited.clear();
-            recovery += PIN_RECOVERY_PHASES;
         }
         if accept {
             for (index, unequal) in unequal.iter().enumerate() {
@@ -2494,14 +2547,22 @@ where
                 next_widths[index] = narrowest;
             }
         }
-        if has_unequal || has_continuous_floats {
-            visited.push((
-                offsets.clone(),
-                next_widths.clone(),
-                bands.clone(),
-                next_wrap_frames.clone(),
-            ));
+        if let Some(state) = cycle.and_then(|first| {
+            visited.drain(first..).max_by(|a, b| {
+                wrap_state_key(a)
+                    .partial_cmp(&wrap_state_key(b))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+        }) {
+            (offsets, next_widths, bands, next_wrap_frames) = state;
+            accept = true;
         }
+        visited.push((
+            offsets.clone(),
+            next_widths.clone(),
+            bands.clone(),
+            next_wrap_frames.clone(),
+        ));
         widths = next_widths;
         table_wrap_frames = next_wrap_frames;
         let blocks = blocks.get_or_insert_with(|| {
@@ -2537,9 +2598,8 @@ where
         previous_offsets = offsets;
         previous_bands = bands;
     }
-    Err(docx_layout::LayoutError::Invalid(
-        "anchored shape wrapping did not converge".to_owned(),
-    ))
+    *pictures = settled(input, &table_wrap_frames);
+    Ok(touched)
 }
 
 /// Each header and footer variant `section` shows, with the story it takes.

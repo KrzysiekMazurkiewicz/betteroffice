@@ -285,7 +285,7 @@ fn picture_below_a_side_margin_change_keeps_its_layout() {
 }
 
 #[test]
-fn wrapping_that_reaches_the_phase_limit_without_repeating_fails() {
+fn wrapping_that_reaches_the_phase_limit_without_repeating_still_lays_out() {
     let fonts = docx_layout::MeasureFonts::default();
     let _scope = fonts.enter();
     let bytes = equal_columns_below_other_side_margins(60);
@@ -296,11 +296,7 @@ fn wrapping_that_reaches_the_phase_limit_without_repeating_fails() {
     crate::engine::WRAP_PHASE_LIMIT.with(|limit| limit.set(Some(1)));
     let laid_out = engine.layout_document_with_regions_retained(&request);
     crate::engine::WRAP_PHASE_LIMIT.with(|limit| limit.set(None));
-    assert!(
-        laid_out
-            .unwrap_err()
-            .contains("anchored shape wrapping did not converge")
-    );
+    laid_out.unwrap();
 }
 
 pub(super) fn text_end(engine: &EngineSession, id: &str) -> u32 {
@@ -315,7 +311,10 @@ pub(super) fn text_end(engine: &EngineSession, id: &str) -> u32 {
 }
 
 /// The measured body of `bytes` as an open lays it out, before wrapping settles.
-fn measured_body(engine: &EngineSession, bytes: &[u8]) -> crate::engine::PreparedRegionLayout {
+pub(super) fn measured_body(
+    engine: &EngineSession,
+    bytes: &[u8],
+) -> crate::engine::PreparedRegionLayout {
     let font = docx_layout::register_measure_font_bytes(lowering_pages::FONT).unwrap();
     let request = lowering_pages::region_request(engine, bytes, font).to_string();
     engine.set_local_lowering(true);
@@ -384,7 +383,7 @@ pub(super) fn assert_input_matches_fresh(
 }
 
 #[test]
-fn a_cycling_page_side_shape_beside_an_inline_picture_keeps_the_convergence_error() {
+fn a_cycling_page_side_shape_beside_an_inline_picture_still_lays_out() {
     let fonts = docx_layout::MeasureFonts::default();
     let _scope = fonts.enter();
     let bytes = page_side_shape_with_inline_picture();
@@ -419,11 +418,7 @@ fn a_cycling_page_side_shape_beside_an_inline_picture_keeps_the_convergence_erro
             Ok(layout)
         },
     );
-    assert!(matches!(
-        laid_out,
-        Err(docx_layout::LayoutError::Invalid(message))
-            if message == "anchored shape wrapping did not converge"
-    ));
+    assert!(laid_out.unwrap());
 }
 
 /// Places every fragment of the `picture` paragraph in the column at `column_x`.
@@ -476,7 +471,7 @@ fn a_picture_pinned_on_the_last_wrap_phase_still_lays_out() {
 }
 
 #[test]
-fn wrapping_that_keeps_moving_after_a_pin_ends_in_the_convergence_error() {
+fn wrapping_that_keeps_moving_after_a_pin_still_lays_out() {
     let fonts = docx_layout::MeasureFonts::default();
     let _scope = fonts.enter();
     let bytes = page_side_shape_with_inline_picture();
@@ -514,11 +509,7 @@ fn wrapping_that_keeps_moving_after_a_pin_ends_in_the_convergence_error() {
             Ok(layout)
         },
     );
-    assert!(matches!(
-        laid_out,
-        Err(docx_layout::LayoutError::Invalid(message))
-            if message == "anchored shape wrapping did not converge"
-    ));
+    assert!(laid_out.unwrap());
 }
 
 #[test]
@@ -604,26 +595,19 @@ fn edits_in_the_preceding_section_leave_the_input_a_fresh_open_builds() {
 }
 
 #[test]
-fn a_picture_cycling_in_unequal_columns_keeps_the_convergence_error() {
+fn a_picture_cycling_in_unequal_columns_still_lays_out() {
     let fonts = docx_layout::MeasureFonts::default();
     let _scope = fonts.enter();
     let font = docx_layout::register_measure_font_bytes(lowering_pages::FONT).unwrap();
-    for (client_id, bytes, settles) in [
-        (9812, equal_columns(3, 60), true),
-        (9813, unequal_marked_columns(60), false),
+    for (client_id, bytes) in [
+        (9812, equal_columns(3, 60)),
+        (9813, unequal_marked_columns(60)),
     ] {
         let engine = seeded_engine(client_id, &bytes);
         let request = lowering_pages::region_request(&engine, &bytes, font).to_string();
         engine.set_local_lowering(true);
-        let laid_out = engine.layout_document_with_regions_retained(&request);
-        if settles {
-            laid_out.unwrap();
-        } else {
-            assert!(
-                laid_out
-                    .unwrap_err()
-                    .contains("anchored shape wrapping did not converge")
-            );
-        }
+        engine
+            .layout_document_with_regions_retained(&request)
+            .unwrap();
     }
 }
