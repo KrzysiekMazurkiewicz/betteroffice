@@ -15,7 +15,7 @@ mod fields;
 mod shown;
 
 pub(crate) use alone::renumbered;
-pub(crate) use fields::field_update;
+pub(crate) use fields::{field_update, rewritten};
 pub(crate) use shown::{Shown, holds_unit};
 
 impl EditingDoc {

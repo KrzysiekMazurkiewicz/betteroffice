@@ -21,6 +21,7 @@ import type { DocxProposalRegistry, DocxProposalRegistryState, DocxProposalReque
 import type { DocxCommentPatch } from './residentReview';
 import type { DocxCellNavigationPlan } from './residentCommandCells';
 import type { DocxTableCommandTarget } from './residentCommandTables';
+import type { FormulaCellError } from './tableFormula';
 import type { DocxPartTarget, ResidentPartTarget, ResidentPartGeometry } from './residentParts';
 import type { SectionProperties, Watermark, FootnoteProperties, EndnoteProperties } from '../types/document';
 import type { DocxSectionMargins } from './residentSections';
@@ -38,6 +39,19 @@ export interface DocxStoredMarks {
     clear: boolean;
     delta: YrsInlineFormatDelta;
 }
+/** How formulas are read and what they show for an error. */
+export interface DocxTableFormulasPatch {
+    /** Language tag that numbers and formulas are read and written in; English when omitted. */
+    language?: string;
+    /** What a cell shows for an error; Word's English text for any left out. */
+    errors?: Partial<Record<FormulaCellError, string>>;
+}
+export interface DocxTableFormulaPatch extends DocxTableFormulasPatch {
+    /** The formula, such as `=SUM(ABOVE)`. */
+    formula: string;
+    /** A numeric picture, such as `#,##0.00`. */
+    format?: string;
+}
 export interface DocxCommandTableContext {
     story: string;
     tableIndex: number;
@@ -54,6 +68,11 @@ export interface DocxCommandTableContext {
     justification?: string;
     cellBorderColor?: ColorValue;
     cellBackgroundColor?: string;
+    /** The formula of the cell at the caret and its numeric picture. */
+    cellFormula?: {
+        formula: string;
+        format: string | null;
+    };
 }
 export type DocxEffectiveFormatting = Pick<YrsSelectionContext, 'bold' | 'italic' | 'underline' | 'strike' | 'superscript' | 'subscript' | 'fontFamily' | 'color' | 'highlight' | 'styleId' | 'alignment'> & {
     fontSizePt: number | null;
@@ -437,14 +456,25 @@ export interface DocxCommandPayloads {
         borders: YrsCellBorders;
     };
     setTableProperties: DocxSelectionIntent & {
+        expectVersion?: string;
+    } & ({
         op: 'patch';
         patch: {
             width?: number | null;
             widthType?: string | null;
             justification?: 'left' | 'center' | 'right' | null;
         };
-        expectVersion?: string;
-    };
+    }
+    /** Changes the formula of the cell at the caret, or inserts one there. */
+     | {
+        op: 'formula';
+        patch: DocxTableFormulaPatch;
+    }
+    /** Calculates every formula of the table again. One that cannot be read leaves every result as it is. */
+     | {
+        op: 'updateFormulas';
+        patch: DocxTableFormulasPatch;
+    });
     pasteFragment: DocxSelectionIntent & {
         fragment: DocxClipboardFragment;
         merge?: true;
