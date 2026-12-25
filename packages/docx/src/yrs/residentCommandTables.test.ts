@@ -1047,6 +1047,7 @@ test('table_commands_refuse_outside_cells_readonly_and_bad_payloads_without_muta
     ['deleteTable', {}],
     ['mergeTableCells', {}],
     ['splitTableCell', { rows: 1, columns: 2 }],
+    ['splitTable', {}],
     ['setTableCellShading', { color: 'FF0000' }],
     ['setTableBorders', { borders: { top: { style: 'single', size: 4, color: { rgb: '000000' } } } }],
     ['setTableProperties', { op: 'sort', patch: { keys: [{ column: 0, direction: 'descending' }], header: false, rows: 'all' } }],

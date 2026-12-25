@@ -754,6 +754,7 @@ describe('overflow coverage', () => {
       'Split cell',
       'Select row',
       'Select column',
+      'Split table',
       'Select entire table',
       'Delete row',
       'Delete column',

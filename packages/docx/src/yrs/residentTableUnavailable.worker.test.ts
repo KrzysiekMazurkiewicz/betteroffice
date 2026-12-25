@@ -224,7 +224,7 @@ test(`after the local user's own crossing undo and a peer's text edit, the local
 const border = { style: 'single', size: 4, color: { rgb: '000000' } };
 const CARET_TABLE_COMMANDS = [
   ['insertTableRow', { side: 'below' }], ['insertTableColumn', { side: 'right' }], ['deleteTableRow', {}],
-  ['deleteTableColumn', {}], ['mergeTableCells', {}], ['splitTableCell', { rows: 1, columns: 2 }],
+  ['deleteTableColumn', {}], ['mergeTableCells', {}], ['splitTableCell', { rows: 1, columns: 2 }], ['splitTable', {}],
   ['setTableCellShading', { color: 'FF0000' }], ['setTableBorders', { borders: { top: border } }],
   ['setTableProperties', { op: 'patch', patch: { justification: 'center' } }], ['setTableHeaderRows', { count: 1 }],
   ['setTableProperties', { op: 'format', patch: { cells: { noWrap: true } } }],
