@@ -2,6 +2,7 @@ import type { YrsCellLoc, YrsLoc, YrsStickyPosition, YrsStorySegment, YrsTableRa
 import type { ResidentEngineSession } from './residentEngineSession';
 import type { DocxCommandSelection } from './residentCommandProtocol';
 import type { RetainedFrame } from '../layout/render/frameDelta';
+import { cellsInRange } from './storyPlainText';
 import { createYrsPositionProjection } from './yrsPositionProjection';
 import type { DisplayListHitRegion, DisplayListRect } from '../layout/render/displayListQueries';
 import { deriveDisplayListSelectedCellRects, type DisplayListSelectedCellSpec, type DisplayListTableRegion } from '../layout/render/displayListTables';
@@ -290,13 +291,7 @@ export function readResidentCellSelectionRects(
     entry.cells.some((cell) => cell.story === anchorCell.story) &&
     entry.cells.some((cell) => cell.story === headCell.story));
   if (!display) return [];
-  const top = Math.min(range.anchor.row, range.head.row);
-  const bottom = Math.max(range.anchor.row, range.head.row);
-  const left = Math.min(range.anchor.column, range.head.column);
-  const right = Math.max(range.anchor.column, range.head.column);
-  const specs: DisplayListSelectedCellSpec[] = (table?.cells ?? [])
-    .filter((cell) => cell.row <= bottom && cell.row + cell.rowspan - 1 >= top &&
-      cell.column <= right && cell.column + cell.colspan - 1 >= left)
+  const specs: DisplayListSelectedCellSpec[] = cellsInRange(table?.cells ?? [], range)
     .map((cell) => ({
       tableKey: String(display.from), row: cell.row, col: cell.column, rowSpan: cell.rowspan, colSpan: cell.colspan,
     }));
