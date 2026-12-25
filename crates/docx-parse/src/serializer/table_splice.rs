@@ -319,7 +319,8 @@ struct Cell {
     span: Range<usize>,
     /// What follows its properties.
     content: Range<usize>,
-    grid_span: String,
+    /// Its first grid column and how many it covers.
+    grid: (usize, usize),
     merge: Merge,
 }
 
@@ -330,20 +331,21 @@ struct Row {
     child: Range<usize>,
     /// Where its properties end.
     cells_at: usize,
-    offsets: Vec<String>,
+    /// The grid columns before and after its cells.
+    skipped: [usize; 2],
     cells: Vec<Cell>,
 }
 
 impl Row {
     /// Whether both rows place their cells the same way on the grid.
     fn aligned(&self, other: &Row) -> bool {
-        self.offsets == other.offsets
-            && self.cells.len() == other.cells.len()
+        let place = |cell: &Cell| (cell.grid, cell.merge);
+        self.skipped == other.skipped
             && self
                 .cells
                 .iter()
-                .zip(&other.cells)
-                .all(|(a, b)| a.aligned(b))
+                .map(place)
+                .eq(other.cells.iter().map(place))
     }
 
     /// The cells the model holds: it leaves out those merged into the one above.
@@ -351,12 +353,6 @@ impl Row {
         self.cells
             .iter()
             .filter(|cell| cell.merge != Merge::Continue)
-    }
-}
-
-impl Cell {
-    fn aligned(&self, other: &Cell) -> bool {
-        self.grid_span == other.grid_span && self.merge == other.merge
     }
 }
 
@@ -397,17 +393,10 @@ fn tables(xml: &str) -> Option<Vec<Table>> {
         let tag = tags(element)?.into_iter().next()?;
         attribute(&tag, "w:val").and_then(|range| unescaped(element, range))
     };
+    let count = |span: &Range<usize>| value(span).and_then(|value| value.parse::<usize>().ok());
     let opened = |span: &Range<usize>| {
-        let mut quote = None;
-        let end = xml[span.clone()].bytes().position(|byte| {
-            match quote {
-                Some(open) if open == byte => quote = None,
-                None if matches!(byte, b'"' | b'\'') => quote = Some(byte),
-                _ => return quote.is_none() && byte == b'>',
-            }
-            false
-        })?;
-        Some(span.start + end + 1)
+        let tags = tags(&xml[span.clone()])?;
+        Some(span.start + tags.first()?.range.end)
     };
     let mut found: Vec<Table> = Vec::new();
     let mut places: Vec<(Option<usize>, Level)> = Vec::with_capacity(positions.elements.len());
@@ -462,17 +451,22 @@ fn tables(xml: &str) -> Option<Vec<Table>> {
                 ("w:tc", Level::Row) => {
                     let end = span.end.checked_sub("</w:tc>".len())?;
                     let start = opened(span)?;
-                    rows.last_mut()?.cells.push(Cell {
+                    let row = rows.last_mut()?;
+                    let column = (row.cells.last()).map_or(row.skipped[0], |cell| {
+                        cell.grid.0.saturating_add(cell.grid.1)
+                    });
+                    row.cells.push(Cell {
                         span: span.clone(),
                         content: start..end.max(start),
+                        grid: (column, 1),
                         ..Cell::default()
                     });
                     Level::Cell
                 }
                 (_, Level::Row) if wrapper => Level::Row,
                 ("w:gridBefore" | "w:gridAfter", Level::RowProperties) => {
-                    let offset = format!("{name}{:?}", value(span));
-                    rows.last_mut()?.offsets.push(offset);
+                    let side = usize::from(*name == "w:gridAfter");
+                    rows.last_mut()?.skipped[side] = count(span).unwrap_or(0);
                     Level::Other
                 }
                 ("w:tcPr", Level::Cell) => {
@@ -480,8 +474,7 @@ fn tables(xml: &str) -> Option<Vec<Table>> {
                     Level::CellProperties
                 }
                 ("w:gridSpan", Level::CellProperties) => {
-                    rows.last_mut()?.cells.last_mut()?.grid_span =
-                        value(span).filter(|value| value != "1").unwrap_or_default();
+                    rows.last_mut()?.cells.last_mut()?.grid.1 = count(span).unwrap_or(1).max(1);
                     Level::Other
                 }
                 ("w:vMerge", Level::CellProperties) => {
@@ -531,7 +524,11 @@ fn located(
                 .own
                 .iter()
                 .filter_map(|ordinal| written.get(ordinal))
-                .map(|at| target_tables.iter().position(|table| table.own.contains(at)))
+                .map(|at| {
+                    target_tables
+                        .iter()
+                        .position(|table| table.own.contains(at))
+                })
                 .collect::<Option<BTreeSet<_>>>()?;
             let target = match (targets.len(), patch.after.is_null()) {
                 (0, true) => None,
@@ -572,14 +569,18 @@ pub(super) fn patched_paragraphs(
         patches
             .iter()
             .filter(|patch| !keeps_cells(patch))
-            .filter_map(|patch| tables.iter().find(|table| table.own.contains(&patch.ordinal)))
+            .filter_map(|patch| {
+                tables
+                    .iter()
+                    .find(|table| table.own.contains(&patch.ordinal))
+            })
             .map(|table| table.paragraphs.clone())
             .collect(),
     )
 }
 
 /// Whether the table still holds the same cells in the same places.
-fn keeps_cells(patch: &S13TablePatch) -> bool {
+pub(super) fn keeps_cells(patch: &S13TablePatch) -> bool {
     let cells = |table: &Value| -> Option<Vec<Vec<String>>> {
         let rows = table["rows"].as_array()?.iter();
         rows.map(|row| Some(stories(row)?.into_iter().map(str::to_owned).collect()))
@@ -794,7 +795,8 @@ impl Rewriter<'_> {
                 let (source, before) = *cells.get(value["story"].as_str()?)?;
                 self.same_paragraphs(source, cell).then_some((
                     source,
-                    source.aligned(cell) && same_properties(before, value),
+                    (source.grid.1, source.merge) == (cell.grid.1, cell.merge)
+                        && same_properties(before, value),
                 ))
             })
             .collect();
@@ -814,7 +816,10 @@ impl Rewriter<'_> {
         let mut kept = kept.into_iter();
         for cell in &new.cells {
             let source = if cell.merge == Merge::Continue {
-                None
+                // The model does not hold what a cell merged into the one above contains.
+                (old.cells.iter())
+                    .find(|old| old.merge == cell.merge && old.grid == cell.grid)
+                    .map(|old| (old, false))
             } else {
                 kept.next()?
             };
@@ -868,7 +873,9 @@ impl Rewriter<'_> {
         let mut origins = after
             .iter()
             .map(|row| {
-                let homes = stories(row)?.into_iter().filter_map(|story| homes.get(story));
+                let homes = stories(row)?
+                    .into_iter()
+                    .filter_map(|story| homes.get(story));
                 Some(homes.copied().find(|home| free.remove(home)))
             })
             .collect::<Option<Vec<_>>>()?;
@@ -927,31 +934,21 @@ impl Rewriter<'_> {
         {
             return None;
         }
-        let mut output = String::new();
-        let mut rows = origins.iter().zip(rows);
-        let mut write = |output: &mut String| {
-            let Some((origin, xml)) = rows.next() else {
-                return false;
-            };
-            match origin.map(|origin| &old.rows[origin]) {
-                Some(row) => {
-                    output.push_str(&source[row.child.start..row.span.start]);
-                    output.push_str(&xml);
-                    output.push_str(&source[row.span.end..row.child.end]);
-                }
-                None => output.push_str(&xml),
-            }
-            true
-        };
-        for (at, row) in old.rows.iter().enumerate() {
-            write(&mut output);
-            if let Some(next) = old.rows.get(at + 1) {
-                output.push_str(&source[row.child.end..next.child.start]);
-            }
+        let end = old.rows.last()?.child.end;
+        let mut slots = old.rows.iter().map(|row| row.child.clone());
+        for (origin, xml) in origins.iter().zip(rows) {
+            let xml = origin.map_or(xml.clone(), |origin| {
+                let row = &old.rows[origin];
+                [
+                    &source[row.child.start..row.span.start],
+                    &xml,
+                    &source[row.span.end..row.child.end],
+                ]
+                .concat()
+            });
+            edits.push((slots.next().unwrap_or(end..end), 2, xml));
         }
-        while write(&mut output) {}
-        let region = old.rows.first()?.child.start..old.rows.last()?.child.end;
-        edits.push((region, 2, output));
+        edits.extend(slots.map(|slot| (slot, 2, String::new())));
         Some(edits)
     }
 }
@@ -1015,7 +1012,9 @@ pub(super) fn patch_tables(
         rewriter.edits.extend(edits);
         result.paragraphs.extend(old.paragraphs.clone());
         if let Some(new) = new {
-            result.inserted.extend(paragraphs.insertions(new.span.clone()));
+            result
+                .inserted
+                .extend(paragraphs.insertions(new.span.clone()));
         }
         let new = new.as_ref().map_or(0..0, |new| new.span.clone());
         rewriter.done.push((old.span.clone(), new));

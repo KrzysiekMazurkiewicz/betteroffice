@@ -320,7 +320,7 @@ fn save_with_base_row_splice(xml: &str, doc: &EditingDoc, model: Value) -> (Stri
 }
 
 #[test]
-fn complex_source_tables_never_produce_table_patches() {
+fn complex_source_tables_are_rewritten_alone() {
     let simple = source(&paragraph(1, "abc"));
     for xml in [
         simple.replacen("<w:tcPr>", "<w:tcPr><w:vMerge w:val=\"restart\"/>", 1),
@@ -345,19 +345,20 @@ fn complex_source_tables_never_produce_table_patches() {
             1,
         ),
     ] {
-        let (doc, _) = open(&xml);
+        let (doc, mut model) = open(&xml);
         doc.set_cell_shading(
             &ctx(),
             &TableRange::cell(CellLoc::new("body", 0, 0, 1)),
             Some("112233"),
         )
         .unwrap();
-        assert!(
-            doc.paragraph_save_plan()
-                .spliced_parts
-                .iter()
-                .all(|part| part.table_patches.is_empty())
-        );
+        model_cell(&mut model, 1)["formatting"]["shading"]["fill"] = json!({"rgb": "112233"});
+        let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
+        let first = xml.find("<w:tc>").unwrap()..xml.find("DDEEFF").unwrap();
+        let first = &xml[first.start..first.start + xml[first].rfind("</w:tc>").unwrap()];
+        assert!(output.contains(first), "{output}");
+        assert!(output.contains(r#"w:fill="112233""#), "{output}");
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 }
 
@@ -547,7 +548,7 @@ fn unsupported_cell_property_replaces_only_its_row_and_counts_the_key() {
 }
 
 #[test]
-fn vertical_merge_uses_the_base_story_fallback() {
+fn a_vertical_merge_rewrites_only_the_table() {
     let first = paragraph(1, "abc");
     let second = paragraph(2, "def");
     let xml = source(&first);
@@ -580,7 +581,7 @@ fn vertical_merge_uses_the_base_story_fallback() {
     bottom["formatting"]["vMerge"] = json!("continue");
     bottom["content"] = json!([]);
     rows[1]["cells"] = json!([bottom]);
-    let (output, warnings) = save_with_base_fallback(&xml, &doc, model);
+    let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
     assert!(warnings.is_empty(), "{warnings:?}");
     assert!(output.contains(r#"<w:vMerge w:val="restart"/>"#));
     assert!(output.contains("<w:vMerge/>"));
@@ -610,7 +611,7 @@ fn clear_continuations(model: &mut Value) {
 }
 
 #[test]
-fn merging_vertical_columns_uses_the_base_story_fallback() {
+fn merging_vertical_columns_rewrites_only_the_table() {
     let top = (0..3)
         .map(|column| {
             table_cell(
@@ -652,13 +653,13 @@ fn merging_vertical_columns_uses_the_base_story_fallback() {
             .unwrap()
             .extend(removed["content"].as_array().unwrap().iter().cloned());
     }
-    let (output, warnings) = save_with_base_fallback(&xml, &doc, model);
+    let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
     assert!(warnings.is_empty(), "{warnings:?}");
     assert!(output.contains(r#"<w:gridSpan w:val="2"/>"#));
 }
 
 #[test]
-fn a_whole_write_for_a_table_edit_reports_a_hyperlink_it_drops_from_an_untouched_cell() {
+fn a_merge_keeps_a_hyperlink_the_model_lost_in_an_untouched_cell() {
     let link = concat!(
         r#"<w:p w14:paraId="00000003"><w:hyperlink w:anchor="target">"#,
         r#"<w:r><w:t>ghi</w:t></w:r></w:hyperlink></w:p>"#,
@@ -695,12 +696,9 @@ fn a_whole_write_for_a_table_edit_reports_a_hyperlink_it_drops_from_an_untouched
     }
     model["content"][0]["rows"][0]["cells"][1]["content"][0]["content"] =
         json!([{"type": "run", "content": [{"type": "text", "text": "ghi"}]}]);
-    let (_, warnings) = save_with_base_fallback(&xml, &doc, model);
-    assert_reports_dropped(&warnings, &["w:hyperlink"]);
-    assert!(
-        warnings[0].contains(r#""paraId":"00000003""#),
-        "{warnings:?}"
-    );
+    let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
+    assert!(output.contains(link), "{output}");
+    assert!(warnings.is_empty(), "{warnings:?}");
 }
 
 fn inserted_model_row(
@@ -746,7 +744,7 @@ fn formatted_row(id: u32, text: &str, height: u32, fill: &str) -> String {
 }
 
 #[test]
-fn column_insertion_uses_the_base_story_fallback() {
+fn column_insertion_rewrites_only_the_table() {
     let row = format!("<w:tr>{}</w:tr>", table_cell("", &paragraph(1, "A")));
     let xml = table_document(&row, 1);
     let (doc, mut model) = open(&xml);
@@ -759,7 +757,7 @@ fn column_insertion_uses_the_base_story_fallback() {
         .unwrap()
         .push(inserted["cells"][0].clone());
     model["content"][0]["columnWidths"] = json!([2000, 2000]);
-    let (output, warnings) = save_with_base_fallback(&xml, &doc, model);
+    let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
     assert_eq!(output.matches("<w:t>A</w:t>").count(), 1);
     assert!(warnings.is_empty(), "{warnings:?}");
 }
@@ -820,7 +818,7 @@ fn row_insertion_with_table_scoped_attributes_uses_the_base_row_splice() {
 }
 
 #[test]
-fn empty_inserted_cell_with_table_width_uses_the_base_story_fallback() {
+fn empty_inserted_cell_with_table_width_rewrites_only_the_table() {
     let row = format!("<w:tr>{}</w:tr>", table_cell("", &paragraph(1, "A")));
     let xml = table_document(&row, 1);
     let (doc, mut model) = open(&xml);
@@ -842,7 +840,7 @@ fn empty_inserted_cell_with_table_width_uses_the_base_story_fallback() {
         .unwrap()
         .push(inserted);
     model["content"][0]["formatting"] = json!({"width": {"value": 5000, "type": "dxa"}});
-    let (output, warnings) = save_with_base_fallback(&xml, &doc, model);
+    let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
     assert_eq!(output.matches("<w:t>A</w:t>").count(), 1);
     assert!(output.contains(r#"<w:tblW w:w="5000" w:type="dxa"/>"#));
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -923,7 +921,7 @@ fn insert_before_uses_the_base_row_splice_and_preserves_suggested_insertion() {
 }
 
 #[test]
-fn appending_beside_continuations_uses_the_base_story_fallback() {
+fn appending_beside_continuations_rewrites_only_the_table() {
     let restart = table_cell(r#"<w:vMerge w:val="restart"/>"#, &paragraph(1, "abc"));
     let continuation = table_cell(
         r#"<w:vMerge/><w:shd w:fill="ABCDEF"/>"#,
@@ -944,7 +942,7 @@ fn appending_beside_continuations_uses_the_base_story_fallback() {
         .as_array_mut()
         .unwrap()
         .push(inserted);
-    let (_, warnings) = save_with_base_fallback(&xml, &doc, model);
+    let (_, warnings) = save_rewriting_the_table(&xml, &doc, model);
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
@@ -990,7 +988,7 @@ fn splitting_into_new_rows_does_not_duplicate_source_row_identity() {
         .as_array_mut()
         .unwrap()
         .insert(1, inserted);
-    let (output, warnings) = save_with_base_fallback(&xml, &doc, model);
+    let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
     assert_eq!(output.matches("<w:t>def</w:t>").count(), 1);
     assert_eq!(output.matches("</w:tr>").count(), 4);
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -1018,7 +1016,7 @@ fn nested_row_insertion_is_emitted_once_inside_its_own_table() {
             .unwrap()
             .to_owned();
         rows.insert(usize::from(after), inserted);
-        let (output, warnings) = save_with_base_fallback(&xml, &doc, model);
+        let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
         assert_eq!(output.matches(&format!(r#"w14:paraId="{id}""#)).count(), 1);
         assert_eq!(output.matches("</w:tr>").count(), 4);
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -1064,7 +1062,7 @@ fn grid_offset_merge_keeps_the_continuation_in_its_source_columns() {
     continuation["formatting"]["vMerge"] = json!("continue");
     continuation["content"] = json!([]);
     rows[1]["cells"] = json!([continuation]);
-    let (output, warnings) = save_with_base_fallback(&xml, &doc, model);
+    let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
     assert!(warnings.is_empty(), "{warnings:?}");
     assert!(output.contains(r#"<w:gridSpan w:val="2"/>"#));
 }
@@ -1097,7 +1095,7 @@ fn grid_offset_vertical_merges_seed_on_the_native_grid() {
 }
 
 #[test]
-fn grid_offset_properties_use_the_base_story_fallback() {
+fn grid_offset_properties_rewrite_only_the_table() {
     let properties = r#"<w:trPr><w:gridBefore w:val="1"/><w:gridAfter w:val="1"/></w:trPr>"#;
     let cells = format!(
         "{}{}",
@@ -1113,7 +1111,7 @@ fn grid_offset_properties_use_the_base_story_fallback() {
     )
     .unwrap();
     model_cell(&mut model, 0)["formatting"]["shading"] = json!({"fill": {"rgb": "112233"}});
-    let (output, warnings) = save_with_base_fallback(&xml, &doc, model);
+    let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
     assert!(output.contains(r#"w:fill="112233""#));
     assert!(warnings.is_empty(), "{warnings:?}");
 }
@@ -1185,7 +1183,7 @@ fn authored_span_after_grid_before_survives_lowering_and_saving() {
 }
 
 #[test]
-fn merges_with_continuation_paragraphs_use_the_base_story_fallback() {
+fn merges_keep_the_paragraphs_of_other_continuations() {
     for replace_row in [false, true] {
         let owners = (1..=3)
             .map(|id| table_cell(r#"<w:vMerge w:val="restart"/>"#, &paragraph(id, "abc")))
@@ -1242,16 +1240,9 @@ fn merges_with_continuation_paragraphs_use_the_base_story_fallback() {
                 .unwrap()
                 .extend(removed["content"].as_array().unwrap().iter().cloned());
         }
-        let (output, warnings) = save_with_base_fallback(&xml, &doc, model);
-        assert_reports_dropped(&warnings, &["w:p"]);
-        assert!(
-            warnings[0].contains(r#""text":"hidden one""#),
-            "{warnings:?}"
-        );
-        assert!(
-            warnings[0].contains(r#""text":"hidden two""#),
-            "{warnings:?}"
-        );
+        let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
+        assert!(output.contains(&hidden), "{output}");
+        assert!(warnings.is_empty(), "{warnings:?}");
         if replace_row {
             assert!(output.contains(r#"w:fill="112233""#));
         }
@@ -1259,7 +1250,7 @@ fn merges_with_continuation_paragraphs_use_the_base_story_fallback() {
 }
 
 #[test]
-fn continuation_markers_follow_the_base_story_fallback() {
+fn markers_between_rows_use_the_base_story_fallback() {
     let owner = table_cell(r#"<w:vMerge w:val="restart"/>"#, &paragraph(1, "abc"));
     let hidden = concat!(
         r#"<w:p w14:paraId="00000002"><w:bookmarkStart w:id="7" w:name="Kept"/>"#,
@@ -1288,8 +1279,14 @@ fn continuation_markers_follow_the_base_story_fallback() {
             .as_array_mut()
             .unwrap()
             .push(inserted);
-        let (_, warnings) = save_with_base_fallback(&xml, &doc, model);
-        assert_reports_dropped(&warnings, &["w:p", "w:bookmarkStart", "w:bookmarkEnd"]);
+        if outside_markers {
+            let (_, warnings) = save_with_base_fallback(&xml, &doc, model);
+            assert_reports_dropped(&warnings, &["w:p", "w:bookmarkStart", "w:bookmarkEnd"]);
+        } else {
+            let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
+            assert!(output.contains(hidden), "{output}");
+            assert!(warnings.is_empty(), "{warnings:?}");
+        }
     }
 }
 
@@ -1337,7 +1334,7 @@ fn nested_continuations_seed_and_save_the_base_paragraphs() {
     )
     .unwrap();
     merge_model_row(&mut model);
-    let (output, warnings) = save_with_base_fallback(&xml, &doc, model);
+    let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
     assert!(output.contains("<w:t>one</w:t>"), "{output}");
     assert!(output.contains("<w:t>two</w:t>"), "{output}");
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -1402,7 +1399,7 @@ fn inserted_rows_with_offsets_use_the_base_row_splice() {
 }
 
 #[test]
-fn retained_cell_reordering_uses_the_base_story_fallback() {
+fn retained_cell_reordering_rewrites_only_the_table() {
     let first = format!(
         "<w:tr>{}{}</w:tr>",
         table_cell("", &paragraph(1, "abc")),
@@ -1430,7 +1427,7 @@ fn retained_cell_reordering_uses_the_base_story_fallback() {
         .as_array_mut()
         .unwrap()
         .swap(0, 1);
-    let (output, warnings) = save_with_base_fallback(&xml, &doc, model);
+    let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
     assert!(output.find("def").unwrap() < output.find("abc").unwrap());
     assert!(warnings.is_empty(), "{warnings:?}");
 }
@@ -1634,7 +1631,7 @@ fn merge_with_a_cell_text_edit_splices_the_merged_row_and_keeps_unrelated_paragr
 }
 
 #[test]
-fn complex_table_changes_keep_the_base_unrelated_table_output() {
+fn complex_table_changes_rewrite_only_the_table() {
     let xml = source(&paragraph(1, "abc")).replace(
         "<w:tr><w:tc>",
         r#"<w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr><w:tc>"#,
@@ -1646,7 +1643,7 @@ fn complex_table_changes_keep_the_base_unrelated_table_output() {
     )
     .unwrap();
     merge_model_row(&mut model);
-    let (_, warnings) = save_with_base_fallback(&xml, &doc, model);
+    let (_, warnings) = save_rewriting_the_table(&xml, &doc, model);
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
@@ -1700,11 +1697,11 @@ fn table_caption_description_and_band_sizes_are_patched_into_tbl_pr() {
 }
 
 #[test]
-fn unmapped_table_formatting_changes_use_the_base_story_fallback() {
+fn unmapped_table_formatting_changes_rewrite_only_the_table() {
     let xml = source(&paragraph(1, "abc"));
     let (doc, model) = open(&xml);
     set_source_table_formatting(&doc, &[("unmappedProperty", json!("x"))]);
-    let (_, warnings) = save_with_base_fallback(&xml, &doc, model);
+    let (_, warnings) = save_rewriting_the_table(&xml, &doc, model);
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
@@ -1854,8 +1851,14 @@ fn reordered_rows_move_with_their_source_bytes() {
     let rows: Vec<_> = (1..=3)
         .map(|id| {
             formatted_row(id, ["abc", "def", "ghi"][id as usize - 1], 300, "112233")
-                .replace("<w:trPr>", "<w:tblPrEx><w:tblW w:w=\"9\"/></w:tblPrEx><w:trPr>")
-                .replace("<w:r ", "<w:permStart w:id=\"4\"/><w:permEnd w:id=\"4\"/><w:r ")
+                .replace(
+                    "<w:trPr>",
+                    "<w:tblPrEx><w:tblW w:w=\"9\"/></w:tblPrEx><w:trPr>",
+                )
+                .replace(
+                    "<w:r ",
+                    "<w:permStart w:id=\"4\"/><w:permEnd w:id=\"4\"/><w:r ",
+                )
                 .replace("w:id=\"4\"", &format!("w:id=\"{id}\""))
         })
         .collect();
@@ -1882,7 +1885,8 @@ fn a_column_insertion_keeps_suggested_rows_and_comments() {
         r#"<w:r><w:t>def</w:t></w:r><w:commentRangeEnd w:id="7"/>"#,
         r#"<w:r><w:commentReference w:id="7"/></w:r></w:p>"#,
     );
-    let suggested = r#"<w:trPr><w:ins w:id="5" w:author="Ada" w:date="2026-01-01T00:00:00Z"/></w:trPr>"#;
+    let suggested =
+        r#"<w:trPr><w:ins w:id="5" w:author="Ada" w:date="2026-01-01T00:00:00Z"/></w:trPr>"#;
     let xml = table_document(
         &format!(
             "<w:tr>{}</w:tr><w:tr>{suggested}{}</w:tr>",
@@ -1928,6 +1932,7 @@ fn a_deleted_table_a_comment_reaches_out_of_uses_the_base_story_fallback() {
     doc.delete_table(&ctx(), &TableLocator::new("body", 0))
         .unwrap();
     model["content"].as_array_mut().unwrap().remove(0);
+    model["sections"][0]["contentEnd"] = json!(2);
     let (output, _) = save_with_base_fallback(&xml, &doc, model);
     assert!(!output.contains("abc"), "{output}");
 }

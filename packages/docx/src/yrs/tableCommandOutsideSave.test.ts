@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { rezipPartsToArrayBuffer, toBytes } from '../docx/rezip/parts';
 import { unzipContainer } from '../wasm/opc';
-import {
-  closeCommandEngines, command, execute, openCommandEngine, selection, TIMEOUT, type OpenedCommandArm,
-} from './residentCommandTestSupport';
+import type { YrsCellLoc } from './index';
+import { closeCommandEngines, openCommandEngine, TIMEOUT, type OpenedCommandArm } from './residentCommandTestSupport';
 
 const paragraph = (content: string, attributes = '') => `<w:p${attributes}>${content}</w:p>`;
 const run = (text: string) => `<w:r w:rsidRPr="00BB0002"><w:t>${text}</w:t></w:r>`;
@@ -49,52 +48,45 @@ function storyOf(arm: Arm, value: string): string {
   return found;
 }
 
-function place(arm: Arm, value: string): void {
-  const story = storyOf(arm, value);
-  const at = arm.engine.paragraphs(story).find((entry) => entry.text === value)!;
-  execute(arm, command(arm, 'select', { selection: selection(at.paraId, 0, 0, story) }));
-}
+type Cell = (row: number, column: number) => YrsCellLoc;
 
-const applied = (result: { status: string }) => expect(result.status).toBe('applied');
-
-function merge(row: number, column: number): Edit {
-  return (arm, value) => {
-    const [, story, index] = /^(.*):t(\d+):r\d+c\d+$/.exec(storyOf(arm, value))!;
-    const at = (row: number, column: number) => ({ story: story!, tableIndex: Number(index), row, column });
-    arm.engine.setCellSelection({ anchor: at(0, 0), head: at(row, column) });
-    applied(execute(arm, command(arm, 'mergeTableCells', {})));
-  };
-}
-
-const at = (edit: (arm: Arm) => { status: string }): Edit => (arm, value) => {
-  place(arm, value);
-  applied(edit(arm));
+/** Edits the table whose first cell holds the text; the commands themselves refuse headers and notes. */
+const at = (edit: (engine: Arm['engine'], cell: Cell) => { changedStoryIds: string[] }): Edit => (arm, value) => {
+  const [, story, index] = /^(.*):t(\d+):r\d+c\d+$/.exec(storyOf(arm, value))!;
+  arm.engine.beginUndoCapture();
+  edit(arm.engine, (row, column) => ({ story: story!, tableIndex: Number(index), row, column }));
 };
+const merge = (row: number, column: number) =>
+  at((engine, cell) => engine.mergeCells({ anchor: cell(0, 0), head: cell(row, column) }));
+const first = (cell: Cell) => ({ anchor: cell(0, 0), head: cell(0, 0) });
 const EDITS: Record<string, Edit> = {
-  'inserting a row': at((arm) => execute(arm, command(arm, 'insertTableRow', { side: 'below' }))),
-  'deleting a row': at((arm) => execute(arm, command(arm, 'deleteTableRow', {}))),
-  'inserting a column': at((arm) => execute(arm, command(arm, 'insertTableColumn', { side: 'right' }))),
-  'inserting the first column': at((arm) => execute(arm, command(arm, 'insertTableColumn', { side: 'left' }))),
-  'deleting a column': at((arm) => execute(arm, command(arm, 'deleteTableColumn', {}))),
+  'inserting a row': at((engine, cell) => engine.insertRow(cell(0, 0), 'below')),
+  'deleting a row': at((engine, cell) => engine.deleteRow(first(cell))),
+  'inserting a column': at((engine, cell) => engine.insertColumn(cell(0, 0), 'right')),
+  'inserting the first column': at((engine, cell) => engine.insertColumn(cell(0, 0), 'left')),
+  'deleting a column': at((engine, cell) => engine.deleteColumn(first(cell))),
   'merging cells of a row': merge(0, 1),
   'merging cells of a column': merge(1, 0),
   'merging a block of cells': merge(1, 1),
-  'splitting a cell into rows': at((arm) => execute(arm, command(arm, 'splitTableCell', { rows: 2, columns: 1 }))),
-  'splitting a cell into columns': at((arm) => execute(arm, command(arm, 'splitTableCell', { rows: 1, columns: 2 }))),
-  'deleting the table': at((arm) => execute(arm, command(arm, 'deleteTable', {}))),
+  'splitting a cell into rows': at((engine, cell) => engine.splitCell(cell(0, 0), 2, 1)),
+  'splitting a cell into columns': at((engine, cell) => engine.splitCell(cell(0, 0), 1, 2)),
+  'setting the table width': at((engine, cell) => engine.setTableProperties(cell(0, 0), { width: 5000, widthType: 'dxa' })),
+  'centering the table': at((engine, cell) => engine.setTableProperties(cell(0, 0), { justification: 'center' })),
+  'changing a column width': at((engine, cell) => engine.setColumnWidth(cell(0, 0), 3000)),
+  'deleting the table': at((engine, cell) => engine.deleteTable(cell(0, 0))),
 };
 
 const ROOT = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"';
 
-/** Opens a document whose header or footnotes part is `xml`. */
-async function openWithPart(part: 'header' | 'footnotes', xml: string): Promise<Arm> {
-  const plain = await openCommandEngine([], { bodyXml: BEFORE });
+/** Opens a document with `xml` as its header, footnotes or comments part. */
+async function openWithPart(part: 'header' | 'footnotes' | 'comments', xml: string, bodyXml = BEFORE): Promise<Arm> {
+  const plain = await openCommandEngine([], { bodyXml });
   const parts = new Map(Object.entries(unzipContainer(plain.bytes)));
   const patch = (path: string, from: string, to: string) =>
     parts.set(path, toBytes(new TextDecoder().decode(parts.get(path)).replace(from, to)));
   patch('[Content_Types].xml', '</Types>', `<Override PartName="/word/${part}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${part}+xml"/></Types>`);
   patch('word/_rels/document.xml.rels', '</Relationships>', `<Relationship Id="rIdPart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${part}" Target="${part}.xml"/></Relationships>`);
-  patch('word/document.xml', '<w:sectPr/>', part === 'header'
+  if (part !== 'comments') patch('word/document.xml', '<w:sectPr/>', part === 'header'
     ? '<w:sectPr><w:headerReference w:type="default" r:id="rIdPart"/></w:sectPr>'
     : `${paragraph('<w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:footnoteReference w:id="2"/></w:r>')}<w:sectPr/>`);
   parts.set(`word/${part}.xml`, toBytes(xml));
@@ -128,9 +120,9 @@ describe('a table command leaves the rest of the part as it was', () => {
       expect(reopened.engine.tablePayload('body', 0)?.grid).toEqual(arm.engine.tablePayload('body', 0)?.grid);
       expect(documentXml(await save(reopened))).toBe(documentXml(saved));
 
-      applied(execute(arm, command(arm, 'undo', {})));
+      expect(arm.engine.undo()).toBe(true);
       expect(documentXml(await save(arm))).toBe(original);
-      applied(execute(arm, command(arm, 'redo', {})));
+      expect(arm.engine.redo()).toBe(true);
       expect(between(documentXml(await save(arm)), BEFORE, AFTER)).toHaveLength(written.length);
     }, TIMEOUT);
 
@@ -190,6 +182,8 @@ describe('a table command keeps what it does not change inside the table', () =>
     'merging a block of cells': [CELL_EDITABLE, ROWS[2]!, text('b0')],
     'splitting a cell into rows': kept,
     'splitting a cell into columns': [cell(text('a1')), cell(CELL_EDITABLE), cell(text('c1')), EXCEPTION],
+    'setting the table width': [ROWS.join('')],
+    'centering the table': [ROWS.join('')],
   };
   for (const [name, parts] of Object.entries(expected)) {
     test(name, async () => {
@@ -214,5 +208,24 @@ test('a range that starts in the table and ends behind it keeps both ends', asyn
     expect(written.split('<w:permStart w:id="5"')).toHaveLength(2);
     expect(written.split('<w:permEnd w:id="5"/>')).toHaveLength(2);
     if (name === 'inserting a column') between(written, BEFORE, after);
+  }
+}, TIMEOUT);
+
+test('comments and suggested rows in the table keep their bytes', async () => {
+  const commented = cell(paragraph(
+    `<w:commentRangeStart w:id="3"/>${run('a1')}<w:commentRangeEnd w:id="3"/><w:r><w:commentReference w:id="3"/></w:r>`,
+  ));
+  const suggested = '<w:trPr><w:ins w:id="41" w:author="Ada" w:date="2026-01-01T00:00:00Z"/></w:trPr>';
+  const target = table(row(cell(text('a0')) + commented) + row(cell(text('b0')) + cell(CELL_EDITABLE), suggested));
+  const comments = `<w:comments ${ROOT}><w:comment w:id="3" w:author="Ada">${text('Note')}</w:comment></w:comments>`;
+  for (const name of ['inserting a column', 'splitting a cell into rows', 'changing a column width']) {
+    const arm = await openWithPart('comments', comments, BEFORE + target + AFTER);
+    EDITS[name]!(arm, 'a0');
+    const saved = await save(arm);
+    const written = between(documentXml(saved), BEFORE, AFTER);
+    expect(written).toContain(suggested);
+    expect(written).toContain(CELL_EDITABLE);
+    expect(written).toContain(commented.slice(commented.indexOf('<w:p>'), -'</w:tc>'.length));
+    expect(documentXml(saved, 'word/comments.xml')).toBe(comments);
   }
 }, TIMEOUT);

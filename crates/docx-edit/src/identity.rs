@@ -5454,6 +5454,14 @@ fn child_stories(block: &serde_json::Value) -> Option<Vec<&str>> {
     }
 }
 
+/// Whether a cell of the row covers cells of the rows below, which only a rewrite can place.
+fn spans_rows(row: &serde_json::Value) -> bool {
+    row["cells"].as_array().into_iter().flatten().any(|cell| {
+        let span = cell["tcPr"]["rowspan"].as_f64();
+        span.is_some_and(|span| span > 1.0)
+    })
+}
+
 /// Collects the tables that were deleted from the unit `was` or changed in it.
 fn admit_table_rewrites(
     was: &UnitState,
@@ -5547,7 +5555,14 @@ fn admit_table_rewrites(
         if let Some(new) = new {
             let mut entries = Vec::new();
             let origin = (source, index);
-            walk(new, origin, before, after, &mut HashSet::new(), &mut entries)?;
+            walk(
+                new,
+                origin,
+                before,
+                after,
+                &mut HashSet::new(),
+                &mut entries,
+            )?;
             for (at, entry) in entries.iter().enumerate() {
                 let Err(story) = entry else {
                     continue;
@@ -5755,6 +5770,7 @@ fn admit_row_splices(
         if patch_tables
             || old_payload != new_payload
             || old_keys.iter().chain(&new_keys).any(Vec::is_empty)
+            || old_rows.iter().any(spans_rows)
         {
             return None;
         }
@@ -5999,7 +6015,11 @@ fn spliced_part_with<'a>(
         }
     }
     let rewrite = !rows.tables.is_empty() && edit == TableEdit::Rewrite;
-    if edit != TableEdit::Patch && rows.tables.is_empty() && rows.inserted.is_empty() && rows.removed.is_empty() {
+    if edit != TableEdit::Patch
+        && rows.tables.is_empty()
+        && rows.inserted.is_empty()
+        && rows.removed.is_empty()
+    {
         return None;
     }
     let seeded_by_key: HashMap<&str, &UnitState> = before

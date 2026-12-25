@@ -2819,9 +2819,10 @@ fn row_edits<'a>(
             .any(|(span, _)| span.contains(&row.span.start))
     });
     target_rows.retain(|row| {
-        !excluded
-            .iter()
-            .any(|(_, span)| span.as_ref().is_some_and(|span| span.contains(&row.span.start)))
+        !excluded.iter().any(|(_, span)| {
+            span.as_ref()
+                .is_some_and(|span| span.contains(&row.span.start))
+        })
     });
     // A deleted table leaves the ones behind it with other numbers.
     for rows in [&mut source_rows, &mut target_rows] {

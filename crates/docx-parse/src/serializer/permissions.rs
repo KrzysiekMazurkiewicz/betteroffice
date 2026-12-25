@@ -125,8 +125,15 @@ fn placements(
     let gone: Vec<_> = tables
         .into_iter()
         .filter(|table| {
-            let removed = part.removed.iter().filter(|ordinal| table.contains(ordinal));
-            holds_whole_permissions(&removed.filter_map(|&ordinal| xml(ordinal)).collect::<String>())
+            let removed = part
+                .removed
+                .iter()
+                .filter(|ordinal| table.contains(ordinal));
+            holds_whole_permissions(
+                &removed
+                    .filter_map(|&ordinal| xml(ordinal))
+                    .collect::<String>(),
+            )
         })
         .collect();
     for &ordinal in &part.removed {
