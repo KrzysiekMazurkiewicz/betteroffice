@@ -382,6 +382,16 @@ impl EditSessionCore {
         serde_json::to_string(&receipt).map_err(EngineError::message)
     }
 
+    pub fn split_table(&self, table_json: &str, row: u32) -> EngineResult<String> {
+        let table: TableLocator = serde_json::from_str(table_json).map_err(EngineError::message)?;
+        let receipt = self
+            .engine
+            .doc()
+            .split_table(&EditCtx::local("", ""), &table, row)
+            .map_err(EngineError::message)?;
+        serde_json::to_string(&receipt).map_err(EngineError::message)
+    }
+
     pub fn set_table_properties(&self, table_json: &str, patch_json: &str) -> EngineResult<String> {
         let table: TableLocator = serde_json::from_str(table_json).map_err(EngineError::message)?;
         let patch = parse_any_object(patch_json, "table properties patch")?;

@@ -261,6 +261,7 @@ export const editsession_shape_properties_at: (a: number, b: number, c: number, 
 export const editsession_shown_column_widths: (a: number, b: number, c: number) => [number, number, number, number];
 export const editsession_split_cell: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
 export const editsession_split_paragraph: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
+export const editsession_split_table: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const editsession_start_update_event_observation: (a: number) => [number, number];
 export const editsession_stories_changed_since: (a: number, b: number) => [number, number];
 export const editsession_story_checksum: (a: number, b: number, c: number) => [number, number, number, number];

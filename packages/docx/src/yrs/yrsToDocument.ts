@@ -3592,7 +3592,7 @@ function tableFromPayload(context: SaveContext, payload: TablePayload): Table {
     .find((prefix) => prefix !== undefined);
   const origin = matchSourceCells(context, cellStories, prefixHint);
   if (origin && cellStories.some((row) => row.some((entry) => typeof entry === 'object'))) {
-    const opened = projectedBlocks.get(origin.source)?.openedTable ?? origin.source;
+    const opened = context.openedTable(origin.prefix) ?? origin.source;
     context.openedTables.set(payload, opened);
     const covered = opened === origin.source ? origin : matchSourceCells(context, cellStories, prefixHint, opened);
     if (covered) restoreCoveredCells(rows, cellStories, covered, untouched, crossed);
@@ -3655,6 +3655,21 @@ type TableCellSource = string | { covering: string; rowOffset: number } | undefi
 
 /** The cell sources of each projected table, so a later save that takes this projection as its base maps cells by story rather than position. */
 const projectedTableCells = new WeakMap<Table, ReadonlyArray<ReadonlyArray<TableCellSource>>>();
+
+/** The halves of a split table as the one table they were, sharing their rows. */
+function joinedTable(halves: readonly Table[]): Table {
+  if (halves.length === 1) return halves[0]!;
+  let between: string[] = [];
+  const rows = halves.flatMap((half) => {
+    const [first, ...rest] = half.rows;
+    const leading = [...between, ...(first?.leadingBookmarks ?? [])];
+    between = half.trailingBookmarks ?? [];
+    return first && leading.length > 0 ? [{ ...first, leadingBookmarks: leading }, ...rest] : half.rows;
+  });
+  const joined: Table = { ...halves[0]!, rows, trailingBookmarks: between };
+  projectedTableCells.set(joined, halves.flatMap((half) => projectedTableCells.get(half) ?? half.rows.map(() => [])));
+  return joined;
+}
 
 function tableCellKey(entry: TableCellSource): string | undefined {
   return typeof entry === 'string' ? entry : entry ? `${entry.covering}#${entry.rowOffset}` : undefined;
@@ -3978,6 +3993,15 @@ function restoreTableBookmarks(table: Table, { prefix, source, rowKeys, seen, ce
       (xml) => (row.trailingBookmarks ??= []).push(xml)
     );
   });
+}
+
+/** {@link restoreTableBookmarks} once over all halves of a split table, which would each take every boundary. */
+function restoreSplitTableBookmarks(context: SaveContext, prefix: string, halves: readonly Table[]): void {
+  const joined: Table = { ...halves[0]!, rows: halves.flatMap((half) => half.rows), trailingBookmarks: undefined };
+  const origin = matchSourceCells(context, halves.flatMap((half) => projectedTableCells.get(half)!), prefix);
+  if (origin) restoreTableBookmarks(joined, origin);
+  for (const half of halves) delete half.trailingBookmarks;
+  if (joined.trailingBookmarks) halves.at(-1)!.trailingBookmarks = joined.trailingBookmarks;
 }
 
 function pageBreakParagraph(): Paragraph {
@@ -4382,16 +4406,25 @@ export function restoreBlockBookmarks(
 ): BlockContent[] {
   if (!base.some(isBlockBookmark)) return projected;
   const keys = storyBlockKeys(base, storyId);
-  const live = new Map<string, number>();
+  // The halves of a split table share a key: a boundary before the table goes before the first, one after it after the last.
+  const first = new Map<string, number>();
+  const last = new Map<string, number>();
+  const held = new Set<string>();
   storyBlockKeys(projected, storyId).forEach((key, index) => {
-    if (key !== undefined) live.set(key, index);
+    if (key === undefined) return;
+    const isOpened = projectedBlocks.get(projected[index]!)?.isOpenedTable === true;
+    // A table told by its place may have the key of an opened one, which keeps it.
+    if (held.has(key) && !isOpened) return;
+    if (!first.has(key) || (isOpened && !held.has(key))) first.set(key, index);
+    if (isOpened) held.add(key);
+    last.set(key, index);
   });
   const nextPositions = new Array<number | undefined>(base.length);
   let next: number | undefined;
   for (let index = base.length - 1; index >= 0; index -= 1) {
     nextPositions[index] = next;
     const key = keys[index];
-    const position = key === undefined ? undefined : live.get(key);
+    const position = key === undefined ? undefined : first.get(key);
     if (position !== undefined) next = position;
   }
   const present = projectedBookmarkPositions(projected);
@@ -4415,7 +4448,7 @@ export function restoreBlockBookmarks(
       boundaries.push(boundary);
     }
     const key = keys[index];
-    const position = key === undefined ? undefined : live.get(key);
+    const position = key === undefined ? undefined : last.get(key);
     if (position !== undefined) previous = position;
   }
   for (const [id, pair] of pairs) {
@@ -5260,15 +5293,20 @@ class SaveContext {
   private readonly styleDefinitions: Document['package']['styles'];
   private runInheritance: YrsRunInheritance | null = null;
   private readonly inheritedRuns = new Map<string, TextFormatting>();
-  private readonly sourceTables = new Map<string, Table>();
+  /** By source prefix; several under one are the halves of a table split since the document was opened. */
+  private readonly sourceTables = new Map<string, Table[]>();
 
   sourceTable(prefix: string): Table | undefined {
-    return this.sourceTables.get(prefix);
+    const tables = this.sourceTables.get(prefix);
+    return tables && joinedTable(tables);
+  }
+
+  /** The table of the opened file that an earlier save kept for `prefix`. */
+  openedTable(prefix: string): Table | undefined {
+    return this.sourceTables.get(prefix)?.map((table) => projectedBlocks.get(table)?.openedTable).find((table) => table !== undefined);
   }
   private readonly tableBaselines = new Map<Table, YrsTableInheritance>();
   private readonly payloadBaselines = new WeakMap<TablePayload, YrsTableInheritance>();
-  /** The prefix that the cell stories of a table of the opened file have. */
-  private readonly openedPrefixes = new WeakMap<TablePayload, string>();
   /** The opened table of each payload with merged rows. */
   readonly openedTables = new WeakMap<TablePayload, Table>();
   private readonly sourceCells = new Map<string, YrsTableInheritance['rows'][number][number]>();
@@ -5292,8 +5330,10 @@ class SaveContext {
         const prior = projectedBlocks.get(block);
         const prefix = prior?.tableSourcePrefix ?? `${storyId}:t${tableIndex}`;
         // A table told by its place may have the prefix of an opened one, which keeps it.
-        if (prior?.isOpenedTable) heldPrefixes.add(prefix);
-        if (prior?.isOpenedTable || !heldPrefixes.has(prefix)) this.sourceTables.set(prefix, block);
+        if (prior?.isOpenedTable) {
+          this.sourceTables.set(prefix, [...(heldPrefixes.has(prefix) ? this.sourceTables.get(prefix)! : []), block]);
+          heldPrefixes.add(prefix);
+        } else if (!heldPrefixes.has(prefix)) this.sourceTables.set(prefix, [block]);
         tableIndex += 1;
       }
       const scoped = new Map<string, string>();
@@ -5603,15 +5643,12 @@ class SaveContext {
   private prepareTable(payload: TablePayload, parent: string): void {
     const cells = (Array.isArray(payload.rows) ? payload.rows : [])
       .flatMap((row) => Array.isArray(row.cells) ? row.cells : []);
-    // The story of a cell that an edit added ends in `~` and the client.
-    const opened = cells.map((cell) => asString(cell.story)?.match(/^(.*:t\d+):r\d+c\d+$/)?.[1]).find((prefix) => prefix !== undefined);
-    if (opened !== undefined) this.openedPrefixes.set(payload, opened);
     let source: { prefix: string; table: Table } | undefined;
     const candidates = payload.tblPr?._originalFormatting ? cells : [];
     for (const cell of candidates) {
       const story = asString(cell.tcPr?._sourceCellStory) ?? asString(cell.story);
       const prefix = story?.match(/^(.*:t\d+):r\d+c\d+(?:~\d+)?$/)?.[1];
-      const table = prefix ? this.sourceTables.get(prefix) : undefined;
+      const table = prefix ? this.sourceTables.get(prefix)?.[0] : undefined;
       if (prefix && table) {
         source = { prefix, table };
         break;
@@ -5665,10 +5702,13 @@ class SaveContext {
   }
 
   /** Which opened table `payload` is. One added since is told by its place, as its first cell has it. */
-  tableOrigin(payload: TablePayload, firstStory: string | undefined): Pick<ProjectedBlockMemo, 'tableSourcePrefix' | 'isOpenedTable'> {
-    const opened = this.openedPrefixes.get(payload);
+  tableOrigin(payload: TablePayload): Pick<ProjectedBlockMemo, 'tableSourcePrefix' | 'isOpenedTable'> {
+    const stories = (Array.isArray(payload.rows) ? payload.rows : [])
+      .flatMap((row) => Array.isArray(row.cells) ? row.cells : []).map((cell) => asString(cell.story));
+    // The story of a cell that an edit added ends in `~` and the client.
+    const opened = stories.map((story) => story?.match(/^(.*:t\d+):r\d+c\d+$/)?.[1]).find((prefix) => prefix !== undefined);
     return opened !== undefined ? { tableSourcePrefix: opened, isOpenedTable: true }
-      : { tableSourcePrefix: firstStory?.match(/^(.*:t\d+):r\d+c\d+(?:~\d+)?$/)?.[1] };
+      : { tableSourcePrefix: stories[0]?.match(/^(.*:t\d+):r\d+c\d+(?:~\d+)?$/)?.[1] };
   }
 
   applyTableBaseline(payload: TablePayload, attrs: TableSaveAttrs): void {
@@ -6092,6 +6132,15 @@ class SaveContext {
     const precedingBaseParagraphs: Paragraph[] = [];
     let storyOffset = 0;
     let candidatesByKey: Map<string, BlockContent[]> | null = null;
+    const prefixes = new Set<string>();
+    const splitTables = new Map<string, Table[]>();
+    for (const segment of segments) {
+      if (segment.kind !== 'embed' || segment.embedKind !== 'table') continue;
+      const { tableSourcePrefix: prefix, isOpenedTable } = this.tableOrigin(segment.payload as TablePayload);
+      if (prefix === undefined || !isOpenedTable) continue;
+      if (prefixes.has(prefix) || (this.sourceTables.get(prefix)?.length ?? 0) > 1) splitTables.set(prefix, []);
+      prefixes.add(prefix);
+    }
 
     const candidatesFor = (key: string): BlockContent[] => {
       if (!candidatesByKey) {
@@ -6287,8 +6336,10 @@ class SaveContext {
         const inputs = [segment.attributes, payload] as const;
         const firstCell = Array.isArray(payload.rows) ? payload.rows[0]?.cells?.[0] : undefined;
         const key = `T${firstCell?.story ?? ''}`;
+        const origin = this.tableOrigin(payload);
+        const halves = origin.isOpenedTable ? splitTables.get(origin.tableSourcePrefix!) : undefined;
         const contents =
-          candidatesFor(key).length > 0 ? this.cellContents(payload, storyId) : undefined;
+          !halves && candidatesFor(key).length > 0 ? this.cellContents(payload, storyId) : undefined;
         const reused =
           contents !== undefined
             ? (reuseContainer(key, inputs, contents) as Table | undefined)
@@ -6303,10 +6354,11 @@ class SaveContext {
             inputs,
             tableBaseline: this.payloadBaselines.get(payload),
             openedTable: this.openedTables.get(payload),
-            ...this.tableOrigin(payload, asString(firstCell?.story)),
+            ...origin,
             children: contents ?? this.cellContents(payload, storyId),
           });
         }
+        halves?.push(table);
         blocks.push(table);
       } else if (segment.embedKind === 'blockSdt') {
         const childStory = asString(segment.payload.story);
@@ -6402,6 +6454,9 @@ class SaveContext {
       } else {
         blocks.push({ type: 'paragraph', content: pendingBreaks });
       }
+    }
+    for (const [prefix, halves] of splitTables) {
+      if (halves.length > 1) restoreSplitTableBookmarks(this, prefix, halves);
     }
     const restored = restoreRawBlocks(blocks, baseBlocks ?? [], storyId);
     const projected = withKeptBlockCounts(

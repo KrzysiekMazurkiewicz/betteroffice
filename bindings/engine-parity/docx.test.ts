@@ -1583,6 +1583,7 @@ const rows: Row<Docx>[] = [
     },
   }),
   { method: 'EditSession.fit_table_columns', mutates: true, call: ({ session: s }) => s.fit_table_columns(TABLE_LOC, Float64Array.of(3000, 1500)) },
+  { method: 'EditSession.split_table', mutates: true, call: ({ session: s }) => s.split_table(TABLE_LOC, 1) },
   defineRow({
     method: 'EditSession.fitted_column_widths',
     setup: ({ session: s }: Docx) => layout(s),

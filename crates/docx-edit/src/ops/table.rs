@@ -30,6 +30,8 @@ use crate::{
     out_len, revision_value, story_ref,
 };
 
+mod split;
+
 const TR_INS: &str = "trIns";
 const TR_DEL: &str = "trDel";
 
@@ -6930,7 +6932,7 @@ mod tests {
         TableRange::cell(first(held))
     }
 
-    const EVERY_TABLE_COMMAND: [(&str, TableCommand); 19] = [
+    const EVERY_TABLE_COMMAND: [(&str, TableCommand); 20] = [
         ("insert_row", |doc, ctx, held| {
             doc.insert_row(ctx, &first(held), true)
         }),
@@ -6989,6 +6991,9 @@ mod tests {
         }),
         ("fit_table_columns", |doc, ctx, held| {
             doc.fit_table_columns(ctx, held, &[300.0, 400.0])
+        }),
+        ("split_table", |doc, ctx, held| {
+            doc.split_table(ctx, held, 1)
         }),
         ("set_table_properties", |doc, ctx, held| {
             let centred = HashMap::from([("justification".to_owned(), Any::from("center"))]);

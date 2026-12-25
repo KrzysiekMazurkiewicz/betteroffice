@@ -1909,6 +1909,15 @@ impl EditSession {
             .map_err(JsValue::from)
     }
 
+    /// Moves the rows from `row` on of the table `table_json` ([`TableLocator`]) names into a
+    /// second table, an empty paragraph after the first. Row 0 only gets the paragraph, above
+    /// the table. Always a plain local edit, and only for a document no one else edits.
+    pub fn split_table(&self, table_json: &str, row: u32) -> Result<String, JsValue> {
+        self.core
+            .split_table(table_json, row)
+            .map_err(JsValue::from)
+    }
+
     pub fn set_table_properties(
         &self,
         table_json: &str,

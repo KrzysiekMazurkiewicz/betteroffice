@@ -4152,6 +4152,14 @@ impl EditSession {
 
     /// Runs callbacks before each call returns, after its transactions commit, allowing session reads and edits.
     /// For calls with multiple commits, every callback sees the state after the call.
+    #[napi(catch_unwind, js_name = "split_table")]
+    pub fn split_table(&self, env: Env, table_json: String, row: u32) -> Result<String> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .split_table(&table_json, row)
+            .map_err(|error| map_error(env, error))
+    }
+
     #[napi(
         catch_unwind,
         js_name = "set_update_observer",
