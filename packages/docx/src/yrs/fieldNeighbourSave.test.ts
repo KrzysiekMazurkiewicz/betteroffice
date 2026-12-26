@@ -190,7 +190,7 @@ test('a tracked insertion beside a field lands where it was typed', async () => 
   const field = FIELDS['a field with data'];
   const body = await saved(text('ab ') + field + text('.'), (session, story) =>
     void session.insertText({ story, paraId: PARAGRAPH, offset: 3 }, ' ', { name: 'A', date: '2026-01-01T00:00:00Z' }));
-  expect(body).toMatch(/ab <\/w:t><\/w:r><w:ins [^>]*><w:r>(?:(?!<w:r>).)*<w:t xml:space="preserve"> <\/w:t><\/w:r><\/w:ins><w:r><w:fldChar w:fldCharType="begin"/);
+  expect(body).toMatch(/ab <\/w:t><\/w:r><w:ins [^>]*><w:r>(?:(?!<w:r>).)*<w:t xml:space="preserve"> <\/w:t><\/w:r><\/w:ins><w:r><w:fldChar w:fldCharType="begin">/);
 });
 
 test('a saved document takes the same edits again', async () => {
@@ -287,4 +287,60 @@ test('a field that starts a page keeps its data when text is typed after it', as
   const field = FIELDS['a field with data'].replace('<w:r>', '<w:r><w:lastRenderedPageBreak/>');
   expect(await saved(text('ab ') + field + text('.'), type(4, 'X')))
     .toBe(paragraph(text('ab ') + field + typed('X') + text('.')));
+});
+
+describe('a paragraph written from the model keeps field data', () => {
+  const author = { name: 'A', date: '2026-01-01T00:00:00Z' };
+  const suggest = (offset: number, value: string): Edit => (session, story) =>
+    void session.insertText({ story, paraId: PARAGRAPH, offset }, value, author);
+  const begin = (data: string) => `<w:fldChar w:fldCharType="begin"><w:fldData xml:space="preserve">${data}</w:fldData></w:fldChar>`;
+  const begins = (xml: string) => xml.match(/<w:fldChar w:fldCharType="begin"(?:\/>|>.*?<\/w:fldChar>)/gs) ?? [];
+  const plain = (xml: string) => xml.replace(/<w:(instrText|fldData)[ >].*?<\/w:\1>|<[^>]+>/gs, '');
+  const field = FIELDS['a field with data'];
+  const instruction = (value: string) => run(`<w:instrText xml:space="preserve">${value}</w:instrText>`);
+  const nested = run(begin('QUFB\nQkJC')) + instruction(' ADDIN EN.CITE ') + run(begin('QkJC')) + instruction(' ADDIN EN.CITE.DATA ') +
+    run('<w:fldChar w:fldCharType="end"/>') + run('<w:fldChar w:fldCharType="separate"/>') + text('(1)') + run('<w:fldChar w:fldCharType="end"/>');
+  const marked = (content: string) => `<w:bookmarkStart w:id="9" w:name="m"/>${content}<w:bookmarkEnd w:id="9"/>`;
+  const bold: Edit = (session, story) => void session.toggleMark(range(story, 0, 4), { type: 'bold' });
+  const cases: [string, string, Edit, string][] = [
+    ['a tracked insertion before the field', text('aa') + field + text('b'), suggest(2, 'a'), 'aaa(1)b'],
+    ['a tracked insertion after the field', text('aa') + field + text('b'), suggest(3, 'b'), 'aa(1)bb'],
+    ['a tracked insertion away from the field', text('aa') + field + text('b'), suggest(1, 'X'), 'aXa(1)b'],
+    ['a tracked insertion beside a citation that nests its data', text('aa') + nested + text('b'), suggest(2, 'a'), 'aaa(1)b'],
+    ['a tracked insertion beside a field in a hyperlink', `${text('aa')}<w:hyperlink w:anchor="m">${field}</w:hyperlink>${text('b')}`, suggest(1, 'X'), 'aXa(1)b'],
+    ['a tracked insertion beside a simple field', text('aa') + '<w:fldSimple w:instr=" ADDIN X "><w:fldData xml:space="preserve">QUFB</w:fldData>' + text('(1)') + '</w:fldSimple>' + text('b'), suggest(2, 'X'), 'aaX(1)b'],
+    ['text at the end of a bookmark before the field', marked(text('ab')) + field + text('c'), type(2, 'X'), 'abX(1)c'],
+    ['text at the start of a bookmark after the field', field + marked(text('ab')), type(1, 'X'), '(1)Xab'],
+    ['bold over the field', text('aa') + field + text('b'), bold, 'aa(1)b'],
+  ];
+  test.each(cases)('%s', async (_case, content, edit, shown) => {
+    const first = await save(docx(paragraph(content)), [edit]);
+    expect(plain(first.body)).toBe(shown);
+    expect(begins(first.body)).toEqual(begins(content));
+    expect(first.body.match(/<w:fldData.*?<\/w:fldData>/gs)).toEqual(content.match(/<w:fldData.*?<\/w:fldData>/gs));
+    const second = await save(first.bytes, [suggest(0, 'Z')]);
+    expect(plain(second.body)).toBe(`Z${shown}`);
+    expect(second.body.match(/<w:fldData.*?<\/w:fldData>/gs)).toEqual(content.match(/<w:fldData.*?<\/w:fldData>/gs));
+  });
+
+  test('a peer opened from the state alone saves the field its partner does', async () => {
+    const source = docx(paragraph(text('aa') + field + text('bb')));
+    const [first, peer] = [await createYrsSession(), await createYrsSession()];
+    sessions.push(first, peer);
+    first.openDocx(source, true);
+    peer.openDocx(source, false);
+    peer.loadState(first.encodeState());
+    const [known, peerKnown] = [first.encodeStateVector(), peer.encodeStateVector()];
+    first.insertText({ story: 'body', paraId: PARAGRAPH, offset: 2 }, 'a');
+    peer.insertText({ story: 'body', paraId: PARAGRAPH, offset: 3 }, 'b');
+    const [update, peerUpdate] = [first.encodeStateAsUpdate(peerKnown), peer.encodeStateAsUpdate(known)];
+    peer.applyUpdate(update);
+    first.applyUpdate(peerUpdate);
+    for (const session of [first, peer]) {
+      const { bytes } = await saveYrsDocx(session, { updateModifiedDate: false });
+      const xml = new TextDecoder().decode(unzipContainer(new Uint8Array(bytes))['word/document.xml']);
+      expect(plain(xml)).toBe('aaa(1)bbb');
+      expect(begins(xml)).toEqual(begins(field));
+    }
+  });
 });
