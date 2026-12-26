@@ -308,6 +308,8 @@ describe('a paragraph written from the model keeps field data', () => {
     ['a tracked insertion away from the field', text('aa') + field + text('b'), suggest(1, 'X'), 'aXa(1)b'],
     ['a tracked insertion beside a citation that nests its data', text('aa') + nested + text('b'), suggest(2, 'a'), 'aaa(1)b'],
     ['a tracked insertion beside a field in a hyperlink', `${text('aa')}<w:hyperlink w:anchor="m">${field}</w:hyperlink>${text('b')}`, suggest(1, 'X'), 'aXa(1)b'],
+    ['a tracked insertion beside a page reference in a hyperlink', `${text('aa')}<w:hyperlink w:anchor="m">${complex('PAGEREF m', '<w:fldData xml:space="preserve">QUFB</w:fldData>')}</w:hyperlink>${text('b')}`, suggest(1, 'X'), 'aXa(1)b'],
+    ['a tracked insertion beside a field with megabytes of data', text('aa') + field.replace('QUFB', 'QUFB'.repeat(600_000)) + text('b'), suggest(2, 'a'), 'aaa(1)b'],
     ['a tracked insertion beside a simple field', text('aa') + '<w:fldSimple w:instr=" ADDIN X "><w:fldData xml:space="preserve">QUFB</w:fldData>' + text('(1)') + '</w:fldSimple>' + text('b'), suggest(2, 'X'), 'aaX(1)b'],
     ['text at the end of a bookmark before the field', marked(text('ab')) + field + text('c'), type(2, 'X'), 'abX(1)c'],
     ['text at the start of a bookmark after the field', field + marked(text('ab')), type(1, 'X'), '(1)Xab'],

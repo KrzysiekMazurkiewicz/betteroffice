@@ -823,12 +823,21 @@ fn serialize_simple_field(
         output.push_str(" w:dirty=\"true\"");
     }
     output.push('>');
+    push_field_data(&mut output, field.fld_data.as_deref());
     for run in &field.content {
         output.push_str(&serialize_context_run(run, context)?);
     }
     output.push_str(&context.direction.leave_wrapper(base));
     output.push_str("</w:fldSimple>");
     Ok(output)
+}
+
+fn push_field_data(output: &mut String, data: Option<&str>) {
+    if let Some(data) = data {
+        output.push_str("<w:fldData xml:space=\"preserve\">");
+        output.push_str(&super::xml_writer::escape_xml(data));
+        output.push_str("</w:fldData>");
+    }
 }
 
 enum FieldResultItem<'a> {
@@ -1036,6 +1045,7 @@ fn serialize_complex_field_with_end(
     }
     if let Some(raw) = field.raw_form_data_xml.as_deref() {
         output.push('>');
+        push_field_data(&mut output, field.fld_data.as_deref());
         match validate_form_field_data(raw) {
             Ok(()) => {
                 context.note_form_data(raw);
@@ -1050,6 +1060,10 @@ fn serialize_complex_field_with_end(
                 output.push_str(&token);
             }
         }
+        output.push_str("</w:fldChar></w:r>");
+    } else if field.fld_data.is_some() {
+        output.push('>');
+        push_field_data(&mut output, field.fld_data.as_deref());
         output.push_str("</w:fldChar></w:r>");
     } else {
         output.push_str("/></w:r>");
@@ -1920,6 +1934,7 @@ mod tests {
             }],
             fld_lock: Some(true),
             dirty: Some(true),
+            fld_data: Some("QUJD\nRA==".to_owned()),
             structured_result: None,
             field_tree: None,
         };
@@ -1927,6 +1942,7 @@ mod tests {
         assert_eq!(
             output,
             "<w:fldSimple w:instr=\" PAGE \" w:fldLock=\"true\" w:dirty=\"true\">\
+             <w:fldData xml:space=\"preserve\">QUJD\nRA==</w:fldData>\
              <w:r><w:t>3</w:t></w:r></w:fldSimple>"
         );
     }

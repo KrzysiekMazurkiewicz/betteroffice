@@ -140,6 +140,8 @@ export interface SimpleField {
     fldLock?: boolean;
     /** Field is dirty */
     dirty?: boolean;
+    /** The text of the field's `w:fldData`, where add-ins keep their own data. */
+    fldData?: string;
     /** Rich recursive result projection. Undefined = use `content`. */
     structuredResult?: StructuredFieldContent;
     /** Parsed/versioned field tree. Undefined = legacy flat field. */
@@ -172,6 +174,8 @@ export interface ComplexField {
     dirty?: boolean;
     /** The begin `w:fldChar`'s `<w:ffData>` serialized verbatim, replayed unchanged on save. */
     rawFormDataXml?: string;
+    /** The text of the begin `w:fldChar`'s `w:fldData`, where add-ins keep their own data. */
+    fldData?: string;
     /**
      * The run holding this field and the fields and text beside it, as read, when one run holds
      * one or more whole fields. Written in place of the field while the field is as parsed.

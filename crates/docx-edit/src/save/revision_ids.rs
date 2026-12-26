@@ -929,6 +929,7 @@ impl<'a, 's, 'p> SiteWalker<'a, 's, 'p> {
                 dirty: _,
                 form_data: _,
                 raw_form_data_xml: _,
+                fld_data: _,
             }
             | RunContent::InstrText { text: _ }
             | RunContent::SoftHyphen

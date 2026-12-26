@@ -841,10 +841,13 @@ function fieldFromPayload(item: EmbedItem, format: RunFormatter): SimpleField | 
   return field;
 }
 
+/** A field's `w:fldData` alone may hold megabytes. */
+const MAX_FIELD_JSON = 32_000_000;
+
 function storedFieldFromPayload(item: EmbedItem, format: RunFormatter): SimpleField | ComplexField {
   const { payload, attributes } = item;
   const fieldData = asString(payload.fieldData);
-  if (fieldData && fieldData.length <= 2_000_000) {
+  if (fieldData && fieldData.length <= MAX_FIELD_JSON) {
     try {
       const stored = JSON.parse(fieldData) as SimpleField | ComplexField;
       if (fieldData.includes('"media:')) resolveMediaSrcs(stored);
