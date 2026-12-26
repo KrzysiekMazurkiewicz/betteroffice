@@ -20,9 +20,8 @@ const FIELD = `<w:p w14:paraId="0A000001"><w:r><w:fldChar w:fldCharType="begin">
 const restart = '<w:gridSpan w:val="2"/><w:vMerge w:val="restart"/>';
 const on = '<w:gridSpan w:val="2"/><w:vMerge/>';
 const look = '<w:tcBorders><w:bottom w:val="single" w:sz="24" w:space="0" w:color="FF0000"/></w:tcBorders><w:shd w:val="clear" w:color="auto" w:fill="00FF00"/>';
-const OWNER = row(cell(paragraph('merged'), restart + look));
-const COVERED = row(cell(paragraph('', '<w:pPr><w:jc w:val="center"/></w:pPr>') + paragraph(),
-  `${on}${look}<w:noWrap/>`));
+const OWNER = row(cell(paragraph('merged'), `${restart}${look}<w:noWrap/>`));
+const COVERED = row(cell(paragraph(), `${on}${look}<w:noWrap/>`));
 const PLAIN = row(cell(paragraph('left')), cell(paragraph('right')));
 
 function docx(body: string): Uint8Array {
@@ -85,6 +84,19 @@ test.each([
   const xml = documentXml(await save('main-thread (hybrid and in-thread)', docx(table(...rows)), (engine) => void (engine as YrsSession).insertColumn(at(2, 1), 'right')));
   const covered = xml.split('<w:tr>')[2]!;
   for (const color of ['w:color="FF0000"', 'w:fill="00FF00"']) expect(covered).toContain(color);
+});
+
+test.each([
+  ['adding a column', (session: YrsSession) => void session.insertColumn(at(2, 1), 'right')],
+  ['splitting the merged cell', (session: YrsSession) => void session.splitCell(at(0), 2, 2)],
+])('%s keeps what a covered cell sets for itself and its paragraph', async (_, edit) => {
+  const own = '<w:tcMar><w:left w:w="210" w:type="dxa"/></w:tcMar><w:vAlign w:val="bottom"/>';
+  const covered = row(cell(paragraph('', '<w:pPr><w:pStyle w:val="Heading2"/><w:jc w:val="right"/></w:pPr>'), on + own));
+  const source = docx(table(row(cell(paragraph('merged'), restart)), covered, PLAIN) + paragraph('after'));
+  for (const path of SAVE_PATHS) {
+    const xml = documentXml(await save(path, source, (engine) => edit(engine as YrsSession)));
+    for (const kept of ['merged', own, '<w:pStyle w:val="Heading2"/>', '<w:jc w:val="right"/>']) expect(xml).toContain(kept);
+  }
 });
 
 const ann = (name: string, id: number, content = '') => `<w:${name} w:id="${id}" w:author="Ann" w:date="2026-01-01T00:00:00Z"${content ? `>${content}</w:${name}>` : '/>'}`;

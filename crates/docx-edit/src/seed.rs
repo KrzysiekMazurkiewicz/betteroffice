@@ -6121,12 +6121,15 @@ fn cell_grid_span(cell: &Value) -> usize {
     number(field(field(Some(cell), "formatting"), "gridSpan")).unwrap_or(1.0) as usize
 }
 
-/// Whether a source cell holds nothing but empty paragraphs, and no tracked change.
+/// Whether a source cell holds nothing but one empty, unformatted paragraph, and no tracked change.
 fn is_blank_cell(cell: &Value) -> bool {
+    let content = array(field(Some(cell), "content"));
     field(Some(cell), "structuralChange").is_none()
         && array(field(Some(cell), "propertyChanges")).is_empty()
-        && array(field(Some(cell), "content")).iter().all(|block| {
+        && content.len() <= 1
+        && content.iter().all(|block| {
             string(field(Some(block), "type")) == Some("paragraph")
+                && field(Some(block), "formatting").is_none()
                 && array(field(Some(block), "content")).is_empty()
                 && array(field(Some(block), "propertyChanges")).is_empty()
                 && field(Some(block), "pPrIns").is_none()
@@ -6134,12 +6137,14 @@ fn is_blank_cell(cell: &Value) -> bool {
         })
 }
 
-/// Whether two source cells have the same borders and shading.
-fn same_look(a: &Value, b: &Value) -> bool {
-    ["borders", "shading"].iter().all(|key| {
-        let look = |cell| field(field(Some(cell), "formatting"), key);
-        look(a) == look(b)
-    })
+/// Whether two source cells have the same properties, the vertical merge aside.
+fn same_properties(a: &Value, b: &Value) -> bool {
+    let properties = |cell| {
+        let mut formatting = field(Some(cell), "formatting")?.as_object()?.clone();
+        formatting.remove("vMerge");
+        Some(formatting)
+    };
+    properties(a).unwrap_or_default() == properties(b).unwrap_or_default()
 }
 
 /// The tracked insertion and deletion of a source row.
@@ -6186,7 +6191,7 @@ fn calculate_row_spans(table: &Value) -> BTreeMap<(usize, usize), (usize, bool)>
                 let owners = array(field(Some(&rows[start]), "cells"));
                 row_changes(&rows[start]) == row_changes(row)
                     && (array(field(Some(row), "cells")).iter().zip(owners))
-                        .all(|(cell, owner)| is_blank_cell(cell) && same_look(cell, owner))
+                        .all(|(cell, owner)| is_blank_cell(cell) && same_properties(cell, owner))
             });
         if joined && !joins {
             active.clear();
@@ -10646,7 +10651,7 @@ mod tests {
     }
 
     #[test]
-    fn a_full_width_continuation_joins_only_a_cell_with_the_same_look() {
+    fn a_full_width_continuation_joins_only_a_cell_with_the_same_properties() {
         let border = |color| json!({"borders": {"bottom": {"style": "single", "size": 8, "color": {"rgb": color}}}});
         let fill = json!({"shading": {"fill": {"rgb": "00FF00"}}});
         for (owner, covered, kept) in [
@@ -10657,7 +10662,8 @@ mod tests {
             (border("FF0000"), json!({}), 1),
             (fill.clone(), fill.clone(), 0),
             (json!({}), fill, 1),
-            (json!({}), json!({"verticalAlign": "center"}), 0),
+            (json!({}), json!({"verticalAlign": "center"}), 1),
+            (json!({"noWrap": true}), json!({"noWrap": true}), 0),
         ] {
             let row = |merge, look: &Value| {
                 let mut formatting = look.clone();
