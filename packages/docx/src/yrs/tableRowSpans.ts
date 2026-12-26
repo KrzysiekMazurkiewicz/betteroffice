@@ -3,15 +3,16 @@ import type { Table, TableCell, TableRow } from '../types/document';
 /** @internal */
 export type RowSpanInfo = { rowSpan: number; skip: boolean };
 
-/** Whether a cell holds nothing but empty paragraphs, and no tracked change. */
+/** Whether a cell holds nothing but one empty, unformatted paragraph, and no tracked change. */
 function isBlankCell(cell: TableCell): boolean {
-  return !cell.structuralChange && !cell.propertyChanges?.length &&
+  return !cell.structuralChange && !cell.propertyChanges?.length && cell.content.length <= 1 &&
     cell.content.every((block) => block.type === 'paragraph' && block.content.length === 0 &&
-      !block.propertyChanges?.length && !block.pPrIns && !block.pPrDel);
+      !block.formatting && !block.propertyChanges?.length && !block.pPrIns && !block.pPrDel);
 }
 
-function haveSameLook(a: TableCell, b: TableCell): boolean {
-  const key = ({ formatting }: TableCell) => JSON.stringify([formatting?.borders, formatting?.shading]);
+/** Whether two cells have the same properties, the vertical merge aside. */
+function haveSameProperties(a: TableCell, b: TableCell): boolean {
+  const key = ({ formatting }: TableCell) => JSON.stringify({ ...formatting, vMerge: undefined });
   return key(a) === key(b);
 }
 
@@ -43,7 +44,7 @@ export function calculateRowSpans(table: Table): Map<string, RowSpanInfo> {
       continues && owner !== undefined && !row.formatting?.gridBefore && column === columns &&
       cells.every((cell) => active.get(cell.column)?.row === owner && active.get(cell.column)?.span === cell.span) &&
       haveSameRowChange(table.rows[owner]!, row) &&
-      row.cells.every((cell, index) => isBlankCell(cell) && haveSameLook(cell, table.rows[owner]!.cells[index]!));
+      row.cells.every((cell, index) => isBlankCell(cell) && haveSameProperties(cell, table.rows[owner]!.cells[index]!));
     if (joined && !joins) active.clear();
     joined = joins;
     if (continues && !joins) {

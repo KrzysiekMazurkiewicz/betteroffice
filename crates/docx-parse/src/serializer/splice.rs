@@ -6440,6 +6440,7 @@ mod tests {
         );
         let source = single_column_merged_table_body()
             .replace("<w:vMerge/>", "<w:vMerge/><w:noWrap/>")
+            .replace("\"restart\"/>", "\"restart\"/><w:noWrap/>")
             .replace("</w:tbl>", &format!("{bookmark}{below}</w:tbl>"));
         let edited = |source: &str, edit: &dyn Fn(&mut Vec<serde_json::Value>), part| {
             saved_document(
@@ -6487,10 +6488,7 @@ mod tests {
 
     #[test]
     fn paragraphs_added_beside_a_row_covered_whole_keep_its_source() {
-        let source = single_column_merged_table_body().replace(
-            "<w:p w14:paraId=\"0000000C\"/>",
-            "<w:p w14:paraId=\"0000000C\"/><w:p w14:paraId=\"0000000E\"/>",
-        );
+        let source = single_column_merged_table_body();
         let saved = saved_document(
             &source,
             |content| {
@@ -6502,7 +6500,7 @@ mod tests {
                 cell.push(new);
             },
             Some(json!({
-                "paragraphs": [0, 1, 4],
+                "paragraphs": [0, 1, 3],
                 "inserted": [S13SpliceAnchor::After(1)],
             })),
         );

@@ -6,7 +6,9 @@ const paragraph = (...content: object[]) => ({ type: 'paragraph', content });
 const run = (content: object) => ({ type: 'run', content: [content] });
 
 test.each([
-  ['empty paragraphs', false, [paragraph(), paragraph()]],
+  ['an empty paragraph', false, [paragraph()]],
+  ['two empty paragraphs', true, [paragraph(), paragraph()]],
+  ['a formatted empty paragraph', true, [{ ...paragraph(), formatting: { alignment: 'right' } }]],
   ['text', true, [paragraph(run({ type: 'text', text: 'x' }))]],
   ['a symbol', true, [paragraph(run({ type: 'symbol', font: 'Wingdings', char: 'F0FC' }))]],
   ['a bookmark', true, [paragraph({ type: 'bookmarkStart', id: 1, name: 'total' })]],
@@ -64,15 +66,16 @@ test('a row that merges cover whole joins only a row with the same tracked inser
   expect(kept(undefined, 1)).toEqual([[0], [0]]);
 });
 
-test('a row that merges cover whole joins only a cell with the same borders and shading', () => {
+test('a row that merges cover whole joins only a cell with the same properties', () => {
   const kept = (...looks: object[]) => seededCellIndices({ type: 'table', rows: looks.map((look, index) => ({
     type: 'tableRow', cells: [{ type: 'tableCell', formatting: { ...look, vMerge: index ? 'continue' : 'restart' }, content: [paragraph()] }],
   })) } as unknown as Table);
-  const [line, fill] = [{ borders: { bottom: { style: 'single', size: 8 } } }, { shading: { fill: { rgb: '00FF00' } } }];
-  for (const look of [line, fill]) {
+  for (const look of [
+    { borders: { bottom: { style: 'single', size: 8 } } }, { shading: { fill: { rgb: '00FF00' } } },
+    { margins: { left: { value: 210, type: 'dxa' } } }, { verticalAlign: 'bottom' }, { noWrap: true },
+  ]) {
     expect(kept(look, look)).toEqual([[0], []]);
     expect(kept({}, look)).toEqual([[0], [0]]);
     expect(kept(look, {})).toEqual([[0], [0]]);
   }
-  expect(kept({}, { verticalAlign: 'center' })).toEqual([[0], []]);
 });

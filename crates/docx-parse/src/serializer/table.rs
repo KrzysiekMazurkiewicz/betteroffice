@@ -53,26 +53,27 @@ pub fn serialize_table(
     Ok(writer.finish())
 }
 
-/// Whether a cell holds nothing but empty paragraphs, and no tracked change.
+/// Whether a cell holds nothing but one empty, unformatted paragraph, and no tracked change.
 fn is_blank_cell(cell: &TableCell) -> bool {
     cell.structural_change.is_none()
         && cell.property_changes.as_ref().is_none_or(Vec::is_empty)
+        && cell.content.len() <= 1
         && cell.content.iter().all(|block| {
             matches!(block, BlockContent::Paragraph(paragraph) if paragraph.content.is_empty()
+                && paragraph.formatting.is_none()
                 && paragraph.property_changes.as_ref().is_none_or(Vec::is_empty)
                 && paragraph.p_pr_ins.is_none()
                 && paragraph.p_pr_del.is_none())
         })
 }
 
-/// Whether two cells have the same borders and shading.
-fn same_look(a: &TableCell, b: &TableCell) -> bool {
-    let look = |cell: &'_ TableCell| {
-        (cell.formatting.as_ref()).map_or((None, None), |formatting| {
-            (formatting.borders.clone(), formatting.shading.clone())
-        })
+/// Whether two cells have the same properties, the vertical merge aside.
+fn same_properties(a: &TableCell, b: &TableCell) -> bool {
+    let properties = |cell: &TableCell| TableCellFormatting {
+        v_merge: None,
+        ..cell.formatting.clone().unwrap_or_default()
     };
-    look(a) == look(b)
+    properties(a) == properties(b)
 }
 
 /// Per row, whether each cell continues a vertical merge restarted above its start column.
@@ -128,8 +129,9 @@ fn covered_continuations(table: &Table) -> Vec<Vec<bool>> {
                         .all(|(start, span, _)| active.get(start) == Some(&(owner, *span)))
                         && first.structural_change == row.structural_change
                         && first.structural_deletion == row.structural_deletion
-                        && (row.cells.iter().zip(&first.cells))
-                            .all(|(cell, owner)| is_blank_cell(cell) && same_look(cell, owner))
+                        && (row.cells.iter().zip(&first.cells)).all(|(cell, owner)| {
+                            is_blank_cell(cell) && same_properties(cell, owner)
+                        })
                 });
             if joined && !joins {
                 active.clear();
@@ -1257,6 +1259,17 @@ mod tests {
             .unwrap();
             assert_eq!(super::covered_continuations(&table), [[false], [false]]);
         }
+        let plain = serde_json::json!({"type": "paragraph", "content": []});
+        let right = serde_json::json!({"type": "paragraph", "content": [], "formatting": {"alignment": "right"}});
+        for (content, covered) in [
+            (vec![plain.clone()], true),
+            (vec![plain.clone(), plain], false),
+            (vec![right], false),
+        ] {
+            table.rows[1].cells[0].content =
+                serde_json::from_value(serde_json::json!(content)).unwrap();
+            assert_eq!(super::covered_continuations(&table), [[false], [covered]]);
+        }
     }
 
     #[test]
@@ -1315,11 +1328,12 @@ mod tests {
     }
 
     #[test]
-    fn a_full_row_of_covered_merge_continuations_shares_the_look_of_its_owner() {
+    fn a_full_row_of_covered_merge_continuations_shares_the_properties_of_its_owner() {
         let border = serde_json::json!({"borders": {"bottom": {"style": "single", "size": 8}}});
         let fill = serde_json::json!({"shading": {"pattern": "clear"}});
+        let align = serde_json::json!({"verticalAlign": "bottom"});
         let table = merge_table(&[&[(2, Some("restart"))], &[(2, Some("continue"))]]);
-        for look in [border, fill] {
+        for look in [border, fill, align] {
             let mut table = table.clone();
             let styled = |cell: &mut TableCell| {
                 let mut formatting = serde_json::to_value(&cell.formatting).unwrap();
