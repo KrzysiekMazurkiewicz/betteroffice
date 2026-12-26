@@ -5282,6 +5282,22 @@ fn admit_row_splices(
                 .map(|rows| (!cells(&rows[0])?.is_empty()).then_some(rows))
                 .collect()
         }
+        /// Whether `new` is the row group `old` without its last covered rows.
+        fn without_covered(old: &[serde_json::Value], new: &[serde_json::Value]) -> bool {
+            let owner = |rows: &[serde_json::Value]| {
+                let mut row = rows[0].clone();
+                for cell in row["cells"].as_array_mut()? {
+                    let spans = cell["tcPr"].as_object_mut()?;
+                    if spans.remove("rowspan")?.as_f64()? != rows.len() as f64 {
+                        return None;
+                    }
+                }
+                Some(row)
+            };
+            new.len() < old.len()
+                && new[1..] == old[1..new.len()]
+                && owner(old).is_some_and(|row| Some(row) == owner(new))
+        }
         let old_rows = with_covered(old_rows)?;
         let new_rows = with_covered(new_rows)?;
         let old_keys: Vec<_> = old_keys.into_iter().filter(|key| !key.is_empty()).collect();
@@ -5314,7 +5330,9 @@ fn admit_row_splices(
         }
         for (at, stories) in old_keys.iter().enumerate() {
             if let Some(&new_at) = new_map.get(stories[0]) {
-                if old_rows[at] != new_rows[new_at] {
+                if old_rows[at] != new_rows[new_at]
+                    && !without_covered(old_rows[at], new_rows[new_at])
+                {
                     return None;
                 }
             } else {
