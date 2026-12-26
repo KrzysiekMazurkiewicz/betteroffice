@@ -1969,7 +1969,9 @@ impl StoryParts<'_> {
         ) {
             Ok(written) if written.spliced => {
                 *context = staged;
-                if !(part.table_patches.iter()).all(super::table_splice::keeps_cells) {
+                let recut =
+                    |patch| !super::table_splice::keeps_cells(patch) && !patch.after.is_null();
+                if part.table_patches.iter().any(recut) {
                     let touched = self.edited(path, part);
                     self.report_dropped(package, path, &written.xml, &touched, context);
                 }
