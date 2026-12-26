@@ -10,7 +10,9 @@ use crate::paragraph_identity::{
 use super::context::RecordedParagraphs;
 use super::paragraph_ids::S13TablePatch;
 use super::s13::element_span;
-use super::splice::{deleted_table, keeps_table_ranges, recorded_entries, xml_positions};
+use super::splice::{
+    deleted_table, holds_markers, keeps_table_ranges, recorded_entries, xml_positions,
+};
 
 type Edit = (Range<usize>, u8, String);
 
@@ -346,6 +348,17 @@ impl Row {
                 .iter()
                 .map(place)
                 .eq(other.cells.iter().map(place))
+    }
+
+    /// What `xml` holds before each cell of the row and behind the last one, up to the row's end.
+    fn gaps<'x>(&self, xml: &'x str) -> Option<Vec<&'x str>> {
+        let starts = self.cells.iter().map(|cell| cell.span.start);
+        let ends = self.cells.iter().map(|cell| cell.span.end);
+        std::iter::once(self.cells_at)
+            .chain(ends)
+            .zip(starts.chain([self.span.end]))
+            .map(|(from, to)| xml.get(from..to))
+            .collect()
     }
 
     /// The cells of the model row `value`, which may leave out those merged into the one above.
@@ -746,11 +759,8 @@ impl Rewriter<'_> {
             })
             .collect();
         let same_row = before["trPr"] == after["trPr"];
-        if same_row
-            && old.aligned(new)
-            && stories(before)? == stories(after)?
-            && kept.iter().all(|cell| cell.is_some_and(|(_, same)| same))
-        {
+        let same_cells = old.aligned(new) && stories(before)? == stories(after)?;
+        if same_row && same_cells && kept.iter().all(|cell| cell.is_some_and(|(_, same)| same)) {
             return self.render(old.span.clone());
         }
         let mut output = if same_row {
@@ -758,8 +768,16 @@ impl Rewriter<'_> {
         } else {
             paragraphs.target[new.span.start..new.cells_at].to_owned()
         };
+        // The model moves the bookmarks between cells when it removes one of them.
+        let mut gaps = if same_cells {
+            old.gaps(paragraphs.source)?
+        } else {
+            new.gaps(paragraphs.target)?
+        }
+        .into_iter();
         let mut kept = kept.into_iter();
         for cell in &new.cells {
+            output.push_str(gaps.next()?);
             let source = if modelled.len() < new.cells.len() && cell.merge == Merge::Continue {
                 // The model does not hold what a cell merged into the one above contains.
                 (old.cells.iter())
@@ -778,7 +796,7 @@ impl Rewriter<'_> {
                 None => paragraphs.replacement(cell.span.clone())?,
             });
         }
-        output.push_str("</w:tr>");
+        output.push_str(gaps.next()?);
         Some(output)
     }
 
@@ -928,13 +946,21 @@ pub(super) fn patch_tables(
             }));
         }
         let edits = match new {
-            Some(new) => match rewriter.table(patch, old, new) {
-                Some(edits) => edits,
-                None => {
-                    let xml = paragraphs.replacement(new.span.clone())?;
-                    vec![(old.span.clone(), 2, xml)]
+            Some(new) => {
+                let kept = rewriter.table(patch, old, new).filter(|edits| {
+                    let model = &target[new.span.clone()];
+                    applied(source, old.span.clone(), edits.clone())
+                        .and_then(|xml| holds_markers(&source[old.span.clone()], &xml, model))
+                        .unwrap_or_default()
+                });
+                match kept {
+                    Some(edits) => edits,
+                    None => {
+                        let xml = paragraphs.replacement(new.span.clone())?;
+                        vec![(old.span.clone(), 2, xml)]
+                    }
                 }
-            },
+            }
             None => vec![(
                 old.span.clone(),
                 2,

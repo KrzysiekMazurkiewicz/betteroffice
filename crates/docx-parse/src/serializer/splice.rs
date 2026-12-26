@@ -581,6 +581,18 @@ fn marker_counts(xml: &str) -> Option<BTreeMap<(String, String), isize>> {
     }
 }
 
+/// Whether the table `written` holds every bookmark and comment marker of the one in the model,
+/// and none more often than that one and the source do.
+pub(super) fn holds_markers(source: &str, written: &str, model: &str) -> Option<bool> {
+    let [source, written, model] = [source, written, model].map(marker_counts);
+    let (source, written, model) = (source?, written?, model?);
+    let count = |markers: &BTreeMap<_, isize>, marker| markers.get(marker).copied().unwrap_or(0);
+    let held = (model.iter()).all(|(marker, wanted)| count(&written, marker) >= *wanted);
+    let single = (written.iter())
+        .all(|(marker, held)| *held <= count(&source, marker).max(count(&model, marker)));
+    Some(held && single)
+}
+
 fn subtract(
     total: &mut BTreeMap<(String, String), isize>,
     part: BTreeMap<(String, String), isize>,
