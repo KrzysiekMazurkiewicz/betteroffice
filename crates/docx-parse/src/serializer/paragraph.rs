@@ -215,7 +215,9 @@ fn needs_comment_reference(paragraph: &Paragraph, content: &ParagraphContent) ->
                 (matches!(
                     node,
                     InlineNode::Run(_) | InlineNode::Hyperlink(_) | InlineNode::InlineSdt(_)
-                ) || node.has_tracked_control(false, true))
+                ) || (matches!(change.node_type.as_str(), "insertion" | "moveTo")
+                    && node.is_deletion())
+                    || node.has_tracked_control(false, true))
                     && has_comment_reference(node, marker.id)
             }),
             _ => false,
@@ -1484,7 +1486,11 @@ fn serialize_tracked_change(
                     context.deletion = false;
                     result?
                 }
-                InlineNode::Tracked(_) if item.has_tracked_control(false, true) => {
+                InlineNode::Math(_) => serialize_inline_node(item, context)?,
+                InlineNode::Tracked(_)
+                    if (matches!(element, "w:ins" | "w:moveTo") && item.is_deletion())
+                        || item.has_tracked_control(false, true) =>
+                {
                     serialize_inline_node(item, context)?
                 }
                 _ => return Ok(()),

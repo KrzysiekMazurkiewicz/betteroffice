@@ -2014,11 +2014,12 @@ impl StoryParts<'_> {
         else {
             return;
         };
-        let from_story = if self.unplanned {
+        let mut from_story = if self.unplanned {
             super::splice::dropped_from_story(source, xml)
         } else {
             dropped_names(dropped_structure(source, xml), source, xml)
         };
+        from_story.extend(super::mark_changes::dropped(source, xml).map(str::to_owned));
         if from_story.is_empty() {
             return;
         }
@@ -2099,11 +2100,12 @@ impl StoryParts<'_> {
             }
             let was_xml = &source[was.clone()];
             let now_xml = now.map_or("", |now| &xml[now.clone()]);
-            let lost = if self.unplanned {
+            let mut lost = if self.unplanned {
                 super::splice::dropped_from_paragraph(&reported, was_xml, now_xml)
             } else {
                 super::splice::dropped_structure(was_xml, now_xml)
             };
+            lost.extend(super::mark_changes::dropped(was_xml, now_xml));
             if now.is_none() && text.is_empty() && lost == ["w:p"] {
                 inside_source.push(was);
                 continue;
@@ -2129,6 +2131,13 @@ impl StoryParts<'_> {
             .into_iter()
             .map(str::to_owned)
             .collect();
+            if paragraphs.iter().any(|lost| {
+                lost.dropped
+                    .iter()
+                    .any(|name| name == super::mark_changes::CHANGE)
+            }) {
+                dropped.push(super::mark_changes::CHANGE.to_owned());
+            }
             if touched.is_empty() {
                 dropped.extend(super::splice::dropped_outside_paragraphs(source, xml));
                 dropped.dedup();
@@ -2223,7 +2232,9 @@ impl StoryParts<'_> {
                     || legacy.detail.starts_with("key:columnBreak")
             });
         let token_prefix = source
-            .filter(|source| super::permissions::has_markers(source))
+            .filter(|source| {
+                super::permissions::has_markers(source) || super::mark_changes::has_changes(source)
+            })
             .map(super::permissions::token_prefix);
         context.begin_splice(part.paragraphs.iter().copied(), token_prefix);
         if !self.strict
@@ -4341,7 +4352,7 @@ impl<'a> SelectiveParagraphIndex<'a> {
                         "insertion" | "deletion" | "moveFrom" | "moveTo"
                     ) {
                         let previous = std::mem::replace(&mut self.in_revision, true);
-                        self.tracked(&change.content)?;
+                        self.tracked(change)?;
                         self.in_revision = previous;
                     }
                 }
@@ -4351,14 +4362,18 @@ impl<'a> SelectiveParagraphIndex<'a> {
         Some(())
     }
 
-    fn tracked(&mut self, content: &[InlineNode]) -> Option<()> {
-        for item in content {
+    fn tracked(&mut self, change: &crate::paragraph::TrackedInline) -> Option<()> {
+        for item in &change.content {
             match item {
                 _ if self.in_control => self.inline(item)?,
                 InlineNode::Run(run) => self.run(run)?,
                 InlineNode::Hyperlink(link) => self.hyperlink(link)?,
-                InlineNode::InlineSdt(_) => self.inline(item)?,
-                InlineNode::Tracked(_) if item.has_tracked_control(false, true) => {
+                InlineNode::InlineSdt(_) | InlineNode::Math(_) => self.inline(item)?,
+                InlineNode::Tracked(_)
+                    if (matches!(change.node_type.as_str(), "insertion" | "moveTo")
+                        && item.is_deletion())
+                        || item.has_tracked_control(false, true) =>
+                {
                     self.inline(item)?
                 }
                 _ => {}
@@ -4413,7 +4428,7 @@ impl<'a> SelectiveParagraphIndex<'a> {
             }
             InlineNode::Tracked(change) => {
                 let previous = std::mem::replace(&mut self.in_revision, true);
-                self.tracked(&change.content)?;
+                self.tracked(change)?;
                 self.in_revision = previous;
                 Some(())
             }

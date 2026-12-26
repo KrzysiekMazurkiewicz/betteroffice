@@ -791,11 +791,15 @@ fn parse_paragraph_contents(
                             ParagraphContent::Inline(
                                 node @ (InlineNode::Run(_)
                                 | InlineNode::Hyperlink(_)
-                                | InlineNode::InlineSdt(_)),
+                                | InlineNode::InlineSdt(_)
+                                | InlineNode::Math(_)),
                             ) => Some(node),
                             ParagraphContent::Tracked(change) => {
                                 let node = InlineNode::Tracked(Box::new(change));
-                                node.has_tracked_control(false, true).then_some(node)
+                                (matches!(child.local_name(), "ins" | "moveTo")
+                                    && node.is_deletion()
+                                    || node.has_tracked_control(false, true))
+                                .then_some(node)
                             }
                             _ => None,
                         })
