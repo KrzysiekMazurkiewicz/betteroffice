@@ -298,6 +298,8 @@ interface SourceBreak extends RecordedBreak {
 /** The page and column breaks of a source paragraph, in the order seeding moves them out of it. */
 interface BreakSource {
   text: string;
+  /** Whether it holds a field, link, control or equation, beside which only a certain place is used. */
+  inline: boolean;
   breaks: readonly SourceBreak[];
   controls: readonly { node: InlineSdt; revisions: readonly BreakRevision[] }[];
   /** How many of the breaks seed ahead of the paragraph. */
@@ -2141,30 +2143,48 @@ function isFlowBreak(entry: RunContent): entry is Extract<RunContent, { type: 'b
   return entry.type === 'break' && (entry.breakType === 'page' || entry.breakType === 'column');
 }
 
-/** The live text content projects to: one character per story unit. */
-function storyText(content: ParagraphContent): string {
-  if (content.type === 'run') return content.content.map(runEntryText).join('');
-  if (content.type === 'hyperlink') {
-    return linkUnits(content).map(({ child, shown }) =>
-      !shown && child.type === 'run' ? storyText(child) : '\uFFFC'.repeat(shown ? 1 : linkChildLength(child))
-    ).join('');
+/** The live text a node projects to, one character per story unit; null when its width is not known. */
+function storyText(node: ParagraphContent): string | null {
+  const joined = (parts: (string | null)[]): string | null => parts.includes(null) ? null : parts.join('');
+  switch (node.type) {
+    case 'run':
+      return joined(node.content.map(runEntryText));
+    case 'hyperlink':
+      return joined((node.structuredChildren ?? node.children).map((child) =>
+        child.type !== 'run' || child.content.some(isFlowBreak) ? null : storyText(child)));
+    case 'insertion':
+    case 'deletion':
+    case 'moveFrom':
+    case 'moveTo':
+      return joined((node.content as ParagraphContent[]).map(storyText));
+    case 'complexField':
+      return paragraphContentLength(node) === 1 ? '\uFFFC' : null;
+    case 'rawXml':
+      return '\uFFFC'.repeat(baseRawInlineUnits(node));
+    default:
+      return '\uFFFC'.repeat(paragraphContentLength(node));
   }
-  if (isTrackedWrapper(content)) return (content.content as ParagraphContent[]).map(storyText).join('');
-  return '\uFFFC'.repeat(content.type === 'rawXml' ? baseRawInlineUnits(content) : paragraphContentLength(content));
 }
 
-function runEntryText(entry: RunContent): string {
-  if (entry.type === 'text' || entry.type === 'instrText') return entry.text;
-  if (entry.type === 'symbol') return entry.char;
+function runEntryText(entry: RunContent): string | null {
+  if (entry.type === 'text') return entry.text;
   if (entry.type === 'softHyphen') return '\u00ad';
   if (entry.type === 'noBreakHyphen') return '\u2011';
+  if (entry.type === 'instrText' || entry.type === 'symbol') return null;
   return '\uFFFC'.repeat(runContentLength(entry));
 }
 
+/** The flow breaks of `content`, or undefined when it has none or their places are not known. */
 function breakSource(content: readonly ParagraphContent[]): BreakSource | undefined {
   const tokens = flowTokens(content);
   if (!tokens.some((token) => token !== 'visible')) return undefined;
   let text = '';
+  let known = true;
+  let inline = false;
+  const append = (units: string | null): void => {
+    if (units === null) known = false;
+    else text += units;
+  };
   const breaks: SourceBreak[] = [];
   const controls: { node: InlineSdt; revisions: readonly BreakRevision[] }[] = [];
   const walk = (nodes: readonly ParagraphContent[], revisions: readonly BreakRevision[]): void => {
@@ -2175,13 +2195,13 @@ function breakSource(content: readonly ParagraphContent[]): BreakSource | undefi
             breaks.push({
               offset: text.length, type: entry.breakType, ...(revisions.length > 0 ? { revisions } : {}),
             });
-          } else text += runEntryText(entry);
+          } else append(runEntryText(entry));
         }
       } else if (isTrackedWrapper(node)) {
         const next = appendBreakRevision(revisions, { type: node.type, info: node.info });
         for (const child of node.content as ParagraphContent[]) {
           if (seedsFlowTokens(node, child, false)) walk([child], next);
-          else text += storyText(child);
+          else append(storyText(child));
         }
       } else {
         const place = node.type === 'inlineSdt' ? { control: controls.push({ node, revisions }) - 1 }
@@ -2189,14 +2209,16 @@ function breakSource(content: readonly ParagraphContent[]): BreakSource | undefi
         for (const token of flowTokens([node], [], false, revisions)) {
           if (token !== 'visible') breaks.push({ offset: text.length, ...token, ...place });
         }
-        text += storyText(node);
+        inline ||= node.type !== 'rawXml' && paragraphContentLength(node) > 0;
+        append(storyText(node));
       }
     }
   };
   walk(content, []);
+  if (!known) return undefined;
   const trailing = trailingBlockBreaks({ type: 'paragraph', content: content as ParagraphContent[] });
   return {
-    text, breaks, controls, hoisted: breaks.length - trailing.length,
+    text, inline, breaks, controls, hoisted: breaks.length - trailing.length,
     leadingPage: isUntrackedLeadingPageBreak(tokens),
   };
 }
@@ -2383,6 +2405,31 @@ function withControls(
   return place(content);
 }
 
+/** Leaves the live breaks to the paragraphs beside `content`, except those between its text or still held by its fields. */
+function withoutPlaces(content: ParagraphContent[], live: LiveParagraphBreaks): PlacedBreaks {
+  const paragraph: Paragraph = { type: 'paragraph', content };
+  const leading = leadingBlockBreaks(paragraph);
+  const own = trailingBlockBreaks(paragraph);
+  let held = 0;
+  while (held < live.trailing.length) {
+    const index = own.findIndex((token) => sameFlowBreak(token, live.trailing[held]));
+    if (index < 0) break;
+    own.splice(index, 1);
+    held += 1;
+  }
+  return {
+    content: live.inline.length === 0 ? content : coalesceTrackedContent(insertBoundaries(
+      content,
+      live.inline.map(({ offset }, id) => ({ id, kind: 'start', offset })),
+      ({ id }) => trackedBreakContent(live.inline[id]!.type, live.inline[id]!.revisions)
+    )),
+    controls: new Map(),
+    pending: leading.every((token, index) => sameFlowBreak(token, live.leading[index]))
+      ? live.leading.slice(leading.length) : live.leading,
+    held,
+  };
+}
+
 /**
  * Writes every live break that comes from the source of a paragraph in that paragraph: at its
  * recorded place, or at the paragraph's start or end when that place would change the break's
@@ -2395,34 +2442,37 @@ function placeLiveBreaks(
   source: BreakSource | undefined,
   live: LiveParagraphBreaks
 ): PlacedBreaks {
+  const content = contentWith(() => false);
+  if (!source) return withoutPlaces(content, live);
+  const text = items
+    .map((item) => (item.kind === 'text' ? item.text : isBlockBreak(item) ? '' : '\uFFFC'))
+    .join('');
   const now: Array<FlowBreakToken | undefined> = [];
-  if (source) {
-    const page = source.leadingPage ? 1 : 0;
-    if (page) now.push(live.leadingPage ? { type: 'page' } : undefined);
-    now.push(
-      ...matchLiveBreaks(source.breaks.slice(page, source.hoisted), live.leading),
-      ...matchLiveBreaks(source.breaks.slice(source.hoisted), [...live.inline, ...live.trailing])
-    );
-  }
+  const page = source.leadingPage ? 1 : 0;
+  if (page) now.push(live.leadingPage && text ? { type: 'page' } : undefined);
+  now.push(
+    ...matchLiveBreaks(source.breaks.slice(page, source.hoisted), live.leading),
+    ...matchLiveBreaks(source.breaks.slice(source.hoisted), [...live.inline, ...live.trailing])
+  );
   const from = new Map<FlowBreakToken, number>();
   now.forEach((token, index) => { if (token) from.set(token, index); });
   let held = live.trailing.length;
   while (held > 0 && !from.has(live.trailing[held - 1]!)) held -= 1;
   const ahead = [
-    ...(source?.leadingPage && now[0] ? [now[0]] : []),
+    ...(page && now[0] ? [now[0]] : []),
     ...live.leading.filter((token) => from.has(token)),
   ];
   const order: readonly FlowBreakToken[] = [...ahead, ...live.inline, ...live.trailing.slice(0, held)];
-  const gone = (index: number): boolean => !now[index] && source!.breaks[index]!.control === undefined;
-  const rest = source?.breaks.some((_, index) => gone(index)) ? {
+  const gone = (index: number): boolean =>
+    index >= page && !now[index] && source.breaks[index]!.control === undefined;
+  const rest = source.breaks.some((_, index) => gone(index)) ? {
     ...source,
     breaks: source.breaks.filter((_, index) => gone(index)),
     hoisted: source.breaks.filter((_, index) => index < source.hoisted && gone(index)).length,
-    leadingPage: source.leadingPage && gone(0),
+    leadingPage: false,
     split: true,
   } : undefined;
   const pending = live.leading.filter((token) => !from.has(token));
-  const content = contentWith(() => false);
   if (order.length === 0) return { content, controls: new Map(), pending, held, rest };
 
   const keepsOrder = (placed: ParagraphContent[]): boolean => {
@@ -2435,15 +2485,12 @@ function placeLiveBreaks(
   const whole = contentWith((index) => now[index] !== undefined);
   if (keepsOrder(whole)) return { content: whole, controls: new Map(), pending, held, rest };
 
-  const text = items
-    .map((item) => (item.kind === 'text' ? item.text : isBlockBreak(item) ? '' : '\uFFFC'))
-    .join('');
   const length = content.reduce((sum, child) => sum + paragraphContentLength(child), 0);
-  const alignment = textAlignment(source?.text ?? '', text, !source?.split);
+  const alignment = textAlignment(source.text, text, !source.split);
   const inline = new Map<FlowBreakToken, number>(live.inline.map((token) => [token, token.offset]));
   const controls = inlineControls(content);
   const restored = new Map<number, InlineSdt['content']>();
-  source?.controls.forEach((control, at) => {
+  source.controls.forEach((control, at) => {
     const own = source.breaks.flatMap((entry, index) => (entry.control === at ? [now[index]] : []));
     if (
       own.length === 0 || own.some((token) => token && inline.has(token)) ||
@@ -2457,19 +2504,28 @@ function placeLiveBreaks(
     if (written) restored.set(at, written);
   });
   const fieldsKeepBreaks = flowTokens(content).some((token) => token !== 'visible');
+  const reversed = textAlignment(source.text, text, Boolean(source.split));
+  const certain = (at: number): boolean =>
+    [alignment, reversed].every(({ prefix, suffix }) => at <= prefix || at >= source.text.length - suffix) &&
+    mapRecordedOffset(at, source.text, text, alignment) === mapRecordedOffset(at, source.text, text, reversed);
+  if (source.inline && source.breaks.some((entry, index) => {
+    const token = now[index];
+    return token && !inline.has(token) && !(entry.field && fieldsKeepBreaks) && !(entry.control !== undefined && restored.has(entry.control)) &&
+      (length !== text.length || !certain(entry.offset + (entry.control === undefined ? 0 : 1)));
+  })) return { ...withoutPlaces(content, live), rest };
   const placed = (exact: boolean): ParagraphContent[] => {
     const boundaries: CommentBoundary[] = [];
     let next = length;
     for (let id = order.length - 1; id >= 0; id -= 1) {
       const index = from.get(order[id]!);
-      const entry = index === undefined ? undefined : source!.breaks[index]!;
+      const entry = index === undefined ? undefined : source.breaks[index]!;
       if (entry?.field && fieldsKeepBreaks) continue;
       if (exact && entry?.control !== undefined && restored.has(entry.control)) continue;
       let offset = inline.get(order[id]!) ?? (id < ahead.length ? 0 : next);
       if (exact && entry && !inline.has(order[id]!)) {
         const at = entry.offset + (entry.control === undefined ? 0 : 1);
-        if (!source!.split || at <= alignment.prefix || at >= source!.text.length - alignment.suffix) {
-          offset = mapRecordedOffset(at, source!.text, text, alignment);
+        if (!source.split || at <= alignment.prefix || at >= source.text.length - alignment.suffix) {
+          offset = mapRecordedOffset(at, source.text, text, alignment);
         }
       }
       next = Math.min(Math.max(offset, 0), next);
@@ -4816,6 +4872,18 @@ function lastColumnBreakSplit(tokens: readonly FlowToken[]): number {
     if (typeof token === 'object' && token.type === 'column') return index + 1;
   }
   return 0;
+}
+
+function leadingBlockBreaks(paragraph: Paragraph): FlowBreakToken[] {
+  const tokens = flowTokens(paragraph.content);
+  if (!tokens.includes('visible')) {
+    const split = lastColumnBreakSplit(tokens);
+    return tokens.slice(0, split) as FlowBreakToken[];
+  }
+  const first = tokens[0];
+  return typeof first === 'object' && (first.type === 'column' || Boolean(first.revisions?.length))
+    ? [first]
+    : [];
 }
 
 /** The breaks of `paragraph` that seeding moves behind it as block embeds, in order. */
