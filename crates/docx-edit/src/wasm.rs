@@ -1806,8 +1806,9 @@ impl EditSession {
 
     /// The heights that paint rows `first_row` to `last_row` of the table `table_json`
     /// ([`TableLocator`]) names as high as the tallest of them: a JSON array of
-    /// `[row, height]` with [`RowHeight`](crate::RowHeight) values. `undefined` while the
-    /// layout is not of the current document, `null` for a table it does not hold.
+    /// `[row, height, exact]` with a [`RowHeight`](crate::RowHeight) and the exact height that
+    /// does the same, in twips. `undefined` while the layout is not of the current document,
+    /// `null` for a table it does not hold.
     pub fn equal_row_heights(
         &self,
         table_json: &str,
@@ -1816,6 +1817,14 @@ impl EditSession {
     ) -> Result<Option<String>, JsValue> {
         self.core
             .equal_row_heights(table_json, first_row, last_row)
+            .map_err(JsValue::from)
+    }
+
+    /// Whether the style of the table `table_json` ([`TableLocator`]) names keeps row `row`
+    /// on one page. The row's own setting comes first.
+    pub fn style_cant_split(&self, table_json: &str, row: u32) -> Result<bool, JsValue> {
+        self.core
+            .style_cant_split(table_json, row)
             .map_err(JsValue::from)
     }
 
