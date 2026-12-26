@@ -1901,6 +1901,31 @@ impl StoryParts<'_> {
         serialize: impl Fn(&mut SerializerContext) -> Result<String, ParseError>,
     ) -> Result<String, WriteError> {
         let path = package.resolve_path(path);
+        let xml = self.write_story(package, path, context, keep, serialize)?;
+        let source = package.original_bytes(path).map(std::str::from_utf8);
+        if let Some(Ok(source)) = source
+            && self.reports_dropped
+        {
+            let dropped = super::splice::dropped_unusual(source, &xml);
+            if !dropped.is_empty() {
+                context.add_structure_dropped(super::context::DroppedStructure {
+                    part: path.to_owned(),
+                    dropped,
+                    paragraphs: Vec::new(),
+                });
+            }
+        }
+        Ok(xml)
+    }
+
+    fn write_story(
+        &self,
+        package: &Package,
+        path: &str,
+        context: &mut SerializerContext,
+        keep: impl Fn(String) -> String,
+        serialize: impl Fn(&mut SerializerContext) -> Result<String, ParseError>,
+    ) -> Result<String, WriteError> {
         set_story_drawings(context, &package.text(path).unwrap_or_default());
         let Some(part) = self.spliced.get(path) else {
             if self.strict && path == package.document_path {
