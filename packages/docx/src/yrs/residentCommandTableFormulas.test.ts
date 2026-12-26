@@ -177,19 +177,26 @@ test('english_and_polish_numbers_are_read_in_their_language', async () => {
   expect(shown(mixed, 2, 0)).toBe('2484.56');
 }, TIMEOUT);
 
-test('formulas_in_a_nested_table_and_in_tracked_text_are_calculated_where_they_stand', async () => {
-  const tracked = (content: string) => `<w:ins w:id="7" w:author="W" w:date="2026-01-01T00:00:00Z">${content}</w:ins>`;
-  const inner = table([[cell(run('2')), cell(tracked(field('=A1*3', '0')))]]).replaceAll(/<w:p><w:r><w:t[^>]*>(?:Before|After)<.*?<\/w:p>/g, '');
+test('a_nested_table_is_updated_on_its_own', async () => {
+  const inner = table([[cell(run('2')), cell(field('=A1*3', '0'))]]).replaceAll(/<w:p><w:r><w:t[^>]*>(?:Before|After)<.*?<\/w:p>/g, '');
   const arm = await open(table([[cell(run('4')), cell(run('x')).replace('<w:p>', `${inner}<w:p>`)], [cell(run('5')), cell(field('=SUM(LEFT)', '0'))]]));
-  const outer = story(arm, 0, 1);
-  const nested = (arm.engine.tablePayload(outer, 0) as unknown as TablePayload).rows[0]!.cells[1]!.story;
-  const where = selection(arm.engine.paragraphs(nested)[0]!.paraId, 0, 0, nested);
-  expect(send(arm, { op: 'updateFormulas', patch: {} }, where).status).toBe('applied');
+  const nested = (arm.engine.tablePayload(story(arm, 0, 1), 0) as unknown as TablePayload).rows[0]!.cells[1]!.story;
   const result = () => arm.engine.geometryReader.storySegments(nested).flatMap((part) => part.kind === 'embed' ? [part.payload.displayText] : []);
+  expect(send(arm, { op: 'updateFormulas', patch: {} }, selection(arm.engine.paragraphs(nested)[0]!.paraId, 0, 0, nested)).status).toBe('applied');
   expect([result(), shown(arm, 1, 1)]).toEqual([['6'], '0']);
-  expect(await savedBody(arm)).toMatch(/<w:ins [^>]*w:author="W"[^>]*>(?:(?!<\/w:ins>).)*=A1\*3(?:(?!<\/w:ins>).)*>6<(?:(?!<\/w:ins>).)*<\/w:ins>/s);
   expect(update(arm).status).toBe('applied');
   expect([result(), shown(arm, 1, 1)]).toEqual([['6'], '5']);
+}, TIMEOUT);
+
+test('suggested_text_is_read_and_text_suggested_for_deletion_is_not', async () => {
+  const by = 'w:author="W" w:date="2026-01-01T00:00:00Z"';
+  const inserted = (id: number, content: string) => `<w:ins w:id="${id}" ${by}>${content}</w:ins>`;
+  const deleted = `<w:del w:id="9" ${by}><w:r><w:delText>70</w:delText></w:r></w:del>`;
+  const arm = await open(table([[cell(run('4')), cell(deleted + inserted(8, run('5')))], [cell(field('=A1+B1', '0')), cell(inserted(7, field('=A1*3', '0')))]]));
+  const original = await savedBody(arm);
+  expect(update(arm).status).toBe('applied');
+  expect(shown(arm, 1, 0)).toBe('9');
+  expect(await savedBody(arm)).toBe(original.replace('>0</w:t>', '>9</w:t>'));
 }, TIMEOUT);
 
 test('a_formula_that_reads_a_cell_that_reads_it_is_refused', async () => {

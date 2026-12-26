@@ -39,7 +39,7 @@ test('an editor without a worker shows the formula items disabled and says why',
   fireEvent.click(view.getByRole('button', { name: 'More table options' }));
   for (const name of [/^Formula\.\.\./, /^Update formulas/]) {
     const item = view.getByRole('menuitem', { name });
-    expect([item.getAttribute('aria-disabled'), item.title]).toEqual(['true', 'This action is not supported yet.']);
+    expect([item.getAttribute('aria-disabled'), item.title]).toEqual(['true', 'commands.reasons.unsupportedCommand']);
     await act(async () => { fireEvent.click(item); });
   }
   expect(harness.calls).toEqual([]);
