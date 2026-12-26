@@ -17,6 +17,7 @@ import type { RetainedFrame } from '../layout/render/frameDelta';
 import type { DisplayListHitRegion, DisplayListRect } from '../layout/render/displayListQueries';
 import type { ResidentControlTarget, ResidentControlPosition } from './residentControls';
 import { type DocxSectionMargins, type ResidentSectionParagraphs, type ResidentSectionSnapshot } from './residentSections';
+import type { FormulaWrite } from './tableFormulaCommand';
 /** @internal */
 export interface ResidentExactPrefixLayout {
     provisional: boolean;
@@ -25,6 +26,10 @@ export interface ResidentExactPrefixLayout {
     documentWidth?: number;
 }
 export type ResidentEngineSession = Pick<YrsSession, 'clientId' | 'applyDelete' | 'applyDeleteProfiled' | 'applyInput' | 'applyInputProfiled' | 'applyRawOps' | 'applyUpdate' | 'applyUpdateChunks' | 'paragraphs' | 'selectionContext' | 'storySegments' | 'cellSelection' | 'setCellSelection' | 'insertRow' | 'insertColumn' | 'deleteRow' | 'deleteColumn' | 'deleteTable' | 'mergeCells' | 'splitCell' | 'setCellShading' | 'setCellBorders' | 'setTableProperties' | 'insertTable' | 'insertTableFragment' | 'validateTableFragment' | 'insertImage' | 'insertPageBreak' | 'insertSectionBreak' | 'tablePayload' | 'setHyperlink' | 'setImageGeometryAt' | 'setColumnWidth' | 'setRowHeight' | 'insertText' | 'insertLineBreak' | 'replaceRange' | 'deleteRange' | 'splitParagraph' | 'toggleMark' | 'formatRange' | 'clearFormatting' | 'setParagraphAttrs' | 'applyParagraphStyle' | 'beginUndoCapture' | 'addUndoBoundary' | 'canUndo' | 'canRedo' | 'undo' | 'redo' | 'addComment' | 'setCommentRanges' | 'listComments' | 'acceptChange' | 'rejectChange' | 'beginRegionLayout' | 'buildDisplayListFrame' | 'buildDisplayPagesFrame' | 'releaseDisplayPagesFrame' | 'clearFonts' | 'destroy' | 'encodeSelection' | 'encodeStateAsUpdate' | 'encodeStateAsUpdateChunks' | 'encodeStateVector' | 'findContentControls' | 'listContentControls' | 'layoutDocumentJson' | 'layoutFontRequirementsJson' | 'layoutDocumentWithRegionsRetainedJson' | 'layoutDocumentWithRegionsRetainedMeta' | 'retainedLayoutJson' | 'loadMediaSources' | 'loadNoteSeparators' | 'loadState' | 'setPartialDocument' | 'measureParagraphJson' | 'onUpdate' | 'outlineGlyphJson' | 'registerFont' | 'updateFontOutlines' | 'registerSubstituteFont' | 'residentCaretSnapshot' | 'residentDeletedUnits' | 'resumeRegionLayout' | 'selection' | 'selectionText' | 'resolveComment' | 'searchText' | 'encodeStickyPosition' | 'resolveStickyPosition' | 'setDisplayRetainBuiltPages' | 'setDisplayWindow' | 'setSelection' | 'readStories' | 'listStories' | 'storiesChangedSince' | 'yrsBlocksForStory'> & {
+    /** Inserts a formula field that shows `result`, formatted as text typed there. */
+    insertFormula(formula: FormulaWrite): YrsReplaceReceipt;
+    /** Changes the instructions and results of formula fields as an undo step of its own. */
+    updateFormulas(formulas: readonly FormulaWrite[]): void;
     /** Moves an inline embed in one transaction. Internal: concurrent moves would duplicate it, so collaboration never reaches it. */
     moveEmbed(at: YrsLoc, to: YrsLoc): YrsReplaceReceipt;
     /**

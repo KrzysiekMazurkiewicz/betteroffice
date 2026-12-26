@@ -70,6 +70,10 @@ export type DocxTableAction =
       };
     }
   | { type: 'openTableProperties' }
+  /** Changes the formula of the cell at the selection, or inserts one there. `format` is a numeric picture, such as `#,##0.00`. */
+  | { type: 'tableFormula'; formula: string; format?: string }
+  | { type: 'openTableFormula' }
+  | { type: 'updateTableFormulas' }
   | { type: 'applyTableStyle'; styleId: string };
 
 /**
@@ -99,6 +103,8 @@ export type DocxTableValue = {
   /** RGB hex without `#`. */
   fillColor: string | null;
   justification: string | null;
+  /** The formula of the cell at the selection and its numeric picture. */
+  cellFormula?: { formula: string; format: string | null };
 };
 
 /**

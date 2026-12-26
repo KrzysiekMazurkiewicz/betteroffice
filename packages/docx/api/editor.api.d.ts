@@ -87,6 +87,7 @@ files/utils/fontLoader.api.d.ts
 files/utils/fontOptions.api.d.ts
 files/utils/headingCollector.api.d.ts
 files/utils/index.api.d.ts
+files/utils/numberMarks.api.d.ts
 files/utils/paragraphFlash.api.d.ts
 files/utils/paragraphFlashTypes.api.d.ts
 files/utils/readDocxFile.api.d.ts
@@ -162,6 +163,8 @@ files/yrs/stories.api.d.ts
 files/yrs/storyPlainText.api.d.ts
 files/yrs/structuredExport.api.d.ts
 files/yrs/tableBoundaryDelete.api.d.ts
+files/yrs/tableFormula.api.d.ts
+files/yrs/tableFormulaCommand.api.d.ts
 files/yrs/viewerSelection.api.d.ts
 files/yrs/wasm/index.api.d.ts
 files/yrs/yrsPositionProjection.api.d.ts

@@ -19,6 +19,7 @@ import { applyCellNavigation, resolveCellNavigation } from './residentCommandCel
 import { cellsForCaret, readCellSelection, resolveLiveCell, rootOf, selectedCellRanges, tableRangeFor } from './residentCommandTableSelection';
 import { toggleAcross } from './cellSelectionFormatting';
 import { tableAnchors, tableRowGrid } from './storyPlainText';
+import { FORMULA_ERRORS } from './tableFormula';
 import {
   applyTableCommand, isTableCommandKind, liveTableAncestors, nearTable,
   preflightTableCommand, syncCellSelectionWithCaret, type TableCommandIntent,
@@ -232,6 +233,19 @@ function validBorders(value: unknown): boolean {
     }) && string((entry as { style?: unknown }).style) && (entry as { style: string }).style.trim().length > 0;
   });
 }
+
+const languageTag = (value: unknown) => {
+  try {
+    return typeof value === 'string' && Intl.getCanonicalLocales(value).length === 1;
+  } catch {
+    return false;
+  }
+};
+
+const FORMULA_OPTIONS = {
+  language: languageTag,
+  errors: (value: unknown) => object(value) && Object.entries(value).every(([code, text]) => Object.hasOwn(FORMULA_ERRORS, code) && string(text)),
+};
 
 function validTablePatch(value: unknown): boolean {
   if (!object(value)) return false;
@@ -530,7 +544,11 @@ function validCommandIntent(
       if (!validBorders(payload.borders)) return refuse('invalid-payload');
       break;
     case 'setTableProperties':
-      if (payload.op !== 'patch' || !validTablePatch(payload.patch) ||
+      if (!(payload.op === 'patch' ? validTablePatch(payload.patch)
+        : payload.op === 'updateFormulas' ? fields(payload.patch, FORMULA_OPTIONS)
+        : payload.op === 'formula' && object(payload.patch) && payload.patch.formula !== undefined && fields(payload.patch, { ...FORMULA_OPTIONS,
+          formula: (value) => typeof value === 'string' && /^\s*=[^\\\p{Cc}]+$/u.test(value),
+          format: (value) => typeof value === 'string' && /^[^"\\\p{Cc}]*$/u.test(value) })) ||
         (payload.expectVersion !== undefined && !string(payload.expectVersion))) return refuse('invalid-payload');
       break;
     case 'insertImage':
@@ -989,7 +1007,7 @@ export function preflightDocxCommand(
       command.payload.expectVersion !== engine.proposalEngine.version()) return refuse('stale-version');
     const tableResolved = resolveCommandSelection(engine, state, command, context);
     if (!tableResolved.ok) return refuse(tableResolved.reason);
-    const tabled = preflightTableCommand(engine, command as TableCommandIntent, tableResolved.selection);
+    const tabled = preflightTableCommand(engine, command as TableCommandIntent, tableResolved.selection, tableResolved.range);
     if ('reason' in tabled) return refuse(tabled.reason);
     return { status: 'ready', prepared: {
       command: structuredClone(command), selection: tableResolved.selection, range: tableResolved.range, table: tabled.target,

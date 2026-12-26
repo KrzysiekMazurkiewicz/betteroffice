@@ -109,6 +109,7 @@ export const editsession_header_footer_aliases_json: (a: number) => [number, num
 export const editsession_headings_json: (a: number, b: number, c: number) => [number, number, number, number];
 export const editsession_history_stories: (a: number) => [number, number];
 export const editsession_insert_column: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+export const editsession_insert_formula: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
 export const editsession_insert_image: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number, number];
 export const editsession_insert_line_break: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
 export const editsession_insert_page_break: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
@@ -268,6 +269,7 @@ export const editsession_unavailable_tables_from: (a: number, b: number, c: numb
 export const editsession_undo: (a: number) => number;
 export const editsession_undo_capture_mode: (a: number) => [number, number];
 export const editsession_update_comment_metadata_json: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+export const editsession_update_formulas: (a: number, b: number, c: number) => [number, number, number];
 export const editsession_update_measure_font_outlines: (a: number, b: number, c: number, d: number) => [number, number];
 export const editsession_validate_edits_json: (a: number, b: number, c: number) => [number, number, number, number];
 export const editsession_validate_table_fragment: (a: number, b: number, c: number) => [number, number];
