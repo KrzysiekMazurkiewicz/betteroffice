@@ -609,6 +609,11 @@ export class EditSession {
      */
     insert_column(at_json: string, after: boolean): string;
     /**
+     * Inserts a formula field that shows `result` at `(story, para_id, offset)`, formatted as text
+     * typed there. Always a plain local edit; returns the receipt of a text edit.
+     */
+    insert_formula(story: string, para_id: string, offset: number, instruction: string, result: string): string;
+    /**
      * Inserts one inline image embed at `(story, para_id, offset)`.
      * The embed occupies one story unit. Receipt:
      * `{"revisionId": string|null, "range"}`, the range being where the image
@@ -1524,6 +1529,13 @@ export class EditSession {
     undo_capture_mode(): string;
     update_comment_metadata_json(comment_id: string, patch_json: string): void;
     /**
+     * Gives the formula fields in `updates_json`, an array of
+     * `{story, paraId, offset, instruction, result}`, that instruction and result in one undo step
+     * and returns how many changed. Always a plain local edit. Errors, changing nothing, when one
+     * of them is no formula in one paragraph.
+     */
+    update_formulas(updates_json: string): number;
+    /**
      * Replaces the outlines of measurement font `font_id` with `bytes`, a face
      * whose every table but `CFF ` is unchanged. Errors, leaving the font as
      * it was, for other bytes.
@@ -2049,6 +2061,7 @@ export interface InitOutput {
     readonly editsession_headings_json: (a: number, b: number, c: number) => [number, number, number, number];
     readonly editsession_history_stories: (a: number) => [number, number];
     readonly editsession_insert_column: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly editsession_insert_formula: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
     readonly editsession_insert_image: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number, number];
     readonly editsession_insert_line_break: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
     readonly editsession_insert_page_break: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
@@ -2208,6 +2221,7 @@ export interface InitOutput {
     readonly editsession_undo: (a: number) => number;
     readonly editsession_undo_capture_mode: (a: number) => [number, number];
     readonly editsession_update_comment_metadata_json: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly editsession_update_formulas: (a: number, b: number, c: number) => [number, number, number];
     readonly editsession_update_measure_font_outlines: (a: number, b: number, c: number, d: number) => [number, number];
     readonly editsession_validate_edits_json: (a: number, b: number, c: number) => [number, number, number, number];
     readonly editsession_validate_table_fragment: (a: number, b: number, c: number) => [number, number];

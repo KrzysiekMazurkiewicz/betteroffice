@@ -195,7 +195,11 @@ const WRAP_OPTIONS: readonly { wrap: ImageLayoutTarget; labelKey: TranslationKey
   { wrap: 'inFront', labelKey: 'imageWrap.inFrontOfText' },
 ];
 
+/** Available only where the shell names them in `tableActions`. */
+const TABLE_FORMULA_ACTIONS: readonly string[] = ['tableFormula', 'openTableFormula', 'updateTableFormulas'];
+
 const SUPPORTED_TABLE_OBJECT_ACTIONS: ReadonlySet<string> = new Set([
+  ...TABLE_FORMULA_ACTIONS,
   'cellFillColor',
   'borderColor',
   'borderWidth',
@@ -399,6 +403,8 @@ function validTableAction(value: unknown): boolean {
       );
     case 'tableProperties':
       return isRecord(value.props);
+    case 'tableFormula':
+      return nonEmpty(value.formula) && (value.format === undefined || typeof value.format === 'string');
     case 'applyTableStyle':
       return nonEmpty(value.styleId);
     default:
@@ -418,7 +424,7 @@ function evaluateTableAction(env: DocxCommandEnvironment, action: DocxTableActio
   const table = env.table;
   if (!table?.isInTable) return 'table-required';
   if (key === null) return null;
-  if (env.tableActions && !env.tableActions.has(key)) return 'unsupported-command';
+  if (env.tableActions ? !env.tableActions.has(key) : TABLE_FORMULA_ACTIONS.includes(key)) return 'unsupported-command';
   if (typeof action === 'object' && !SUPPORTED_TABLE_OBJECT_ACTIONS.has(key)) {
     return 'unsupported-command';
   }
@@ -642,6 +648,7 @@ function evaluate<K extends DocxCommandId>(
                   borderColor: typeof border === 'string' ? border.replace(/^#/, '') : null,
                   fillColor: table.cellBackgroundColor ?? null,
                   justification: table.table?.attrs?.justification ?? null,
+                  cellFormula: table.cellFormula,
                 }
               : null
             : undefined,

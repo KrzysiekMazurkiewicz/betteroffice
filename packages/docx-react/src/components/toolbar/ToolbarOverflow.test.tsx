@@ -734,6 +734,8 @@ describe('overflow coverage', () => {
       'Cell Fill Color',
       'Vertical alignment',
       'Table alignment',
+      'Formula...',
+      'Update formulas',
       'Toggle header row',
       'Distribute columns evenly',
       'Auto-fit to contents',

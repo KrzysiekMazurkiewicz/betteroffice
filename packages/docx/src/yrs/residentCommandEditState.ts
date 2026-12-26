@@ -2,6 +2,7 @@ import type { YrsHyperlinkAttrs, YrsLoc, YrsSelectionContext } from './index';
 import { readCommandSelection } from './residentCommandAnchors';
 import { readCellSelection, resolveLiveCell } from './residentCommandTableSelection';
 import { tableAnchors, type TablePayload } from './storyPlainText';
+import { cellFormula } from './tableFormulaCommand';
 import type {
   DocxCommandTableContext,
   DocxEditState,
@@ -97,6 +98,7 @@ function tableContext(engine: DocxWorkerCommandEngine, story: string): DocxComma
   const focusedCell = anchors.find((entry) => entry.row <= focused.row && focused.row < entry.row + entry.rowspan &&
     entry.column <= focused.column && focused.column < entry.column + entry.colspan);
   if (!focusedCell) return null;
+  const formula = cellFormula(engine, focusedCell.story);
   const properties = payload.rows.flatMap((row) => row.cells ?? []).find((entry) => entry.story === focusedCell.story)?.tcPr;
   const borders = properties?.borders;
   let cellBorderColor: DocxCommandTableContext['cellBorderColor'];
@@ -123,6 +125,7 @@ function tableContext(engine: DocxWorkerCommandEngine, story: string): DocxComma
     ...(cellBorderColor ? { cellBorderColor } : {}),
     ...(typeof properties?.backgroundColor === 'string'
       ? { cellBackgroundColor: properties.backgroundColor.replace(/^#/, '') } : {}),
+    ...(formula ? { cellFormula: formula } : {}),
   };
 }
 
