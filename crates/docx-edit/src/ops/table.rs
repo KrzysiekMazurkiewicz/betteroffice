@@ -1224,11 +1224,16 @@ fn checked_rect(data: &TableData, range: &TableRange) -> OpResult<Rect> {
         left: anchor_column.min(head_column),
         right: anchor_column.max(head_column) + 1,
     };
-    // A cell selection expands across a merged cell rather than selecting a
-    // fraction of it. Repeat until every intersecting span is fully enclosed.
+    expand_rect(&mut rect, &cell_anchors);
+    Ok(rect)
+}
+
+/// A cell selection expands across a merged cell rather than selecting a
+/// fraction of it. Repeat until every intersecting span is fully enclosed.
+fn expand_rect(rect: &mut Rect, cell_anchors: &[CellAnchor]) {
     loop {
         let before = (rect.top, rect.bottom, rect.left, rect.right);
-        for anchor in &cell_anchors {
+        for anchor in cell_anchors {
             let intersects = anchor.row < rect.bottom
                 && anchor.row + anchor.rowspan > rect.top
                 && anchor.column < rect.right
@@ -1241,9 +1246,35 @@ fn checked_rect(data: &TableData, range: &TableRange) -> OpResult<Rect> {
             }
         }
         if before == (rect.top, rect.bottom, rect.left, rect.right) {
-            return Ok(rect);
+            return;
         }
     }
+}
+
+/// `checked_rect` for a row deletion. Rows without a cell of their own, at the start of the
+/// range, go alone: the cell merged over them starts above the range and keeps its content.
+fn deleted_rows_rect(data: &TableData, range: &TableRange) -> OpResult<Rect> {
+    let expanded = checked_rect(data, range)?;
+    let (from, to) = (range.anchor.row as usize, range.head.row as usize);
+    let (top, bottom) = (from.min(to), from.max(to) + 1);
+    let covered = (data.rows[top..bottom].iter())
+        .take_while(|row| row.cells.is_empty())
+        .count();
+    if covered == 0 {
+        return Ok(expanded);
+    }
+    let (from, to) = (range.anchor.column as usize, range.head.column as usize);
+    let mut rect = Rect {
+        top: top + covered,
+        bottom,
+        left: from.min(to),
+        right: from.max(to) + 1,
+    };
+    if rect.top < bottom {
+        expand_rect(&mut rect, &anchors(data)?.0);
+    }
+    rect.top = rect.top.min(top);
+    Ok(rect)
 }
 
 fn selected_anchors(data: &TableData, range: &TableRange) -> OpResult<Vec<CellAnchor>> {
@@ -2531,14 +2562,15 @@ impl EditingDoc {
 
     /// Deletes every row touched by `range`. Cells crossing the deletion band
     /// shrink; a cell anchored in a deleted row but extending below it moves to
-    /// the first surviving row. Deleting every row removes the whole table.
+    /// the first surviving row. A row that merges cover whole goes alone when the
+    /// range starts in it. Deleting every row removes the whole table.
     pub fn delete_row(&self, ctx: &EditCtx, range: &TableRange) -> OpResult<TableReceipt> {
         let locator = range.anchor.table();
         let _watch = self.watch_provenance(crate::provenance::WatchKind::All);
         let mut txn = self.transact_for(ctx);
         let (parent_story, table, table_story_index) = table_at(&txn, &locator)?;
         let mut data = read_table(&table, &txn)?;
-        let rect = checked_rect(&data, range)?;
+        let rect = deleted_rows_rect(&data, range)?;
         if ctx.is_suggesting() {
             let revision_id = self.next_id(&txn);
             let revision = revision_value(&revision_id, &ctx.revision_author());

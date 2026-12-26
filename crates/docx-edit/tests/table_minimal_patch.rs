@@ -1851,6 +1851,7 @@ fn row_edits_around_a_merge_over_whole_rows_are_row_splices() {
         ("above", json!([{"before": 0}]), json!([])),
         ("below", json!([{"after": 0}]), json!([])),
         ("delete merged", json!([]), json!([0])),
+        ("delete covered", json!([]), json!([1])),
         ("delete last", json!([]), json!([2])),
     ] {
         let (doc, _) = open(&xml);
@@ -1859,11 +1860,52 @@ fn row_edits_around_a_merge_over_whole_rows_are_row_splices() {
             "above" => doc.insert_row(&ctx(), &at(0), false),
             "below" => doc.insert_row(&ctx(), &at(0), true),
             "delete merged" => doc.delete_row(&ctx(), &TableRange::cell(at(0))),
+            "delete covered" => doc.delete_row(&ctx(), &TableRange::cell(at(1))),
             _ => doc.delete_row(&ctx(), &TableRange::cell(at(2))),
         }
         .unwrap();
         let entry = save_entry(&doc).unwrap_or_else(|| panic!("{edit}: no splice"));
         assert_eq!(entry["inserted"], inserted, "{edit}");
         assert_eq!(entry["removed"], removed, "{edit}");
+    }
+}
+
+#[test]
+fn deleting_from_a_covered_row_keeps_the_text_of_the_merge_above() {
+    let cell = |merge: &str, content: &str| {
+        format!("<w:tr><w:tc><w:tcPr>{merge}</w:tcPr>{content}</w:tc></w:tr>")
+    };
+    let blank = |id: u32| cell("<w:vMerge/>", &format!(r#"<w:p w14:paraId="{id:08X}"/>"#));
+    let rows = [
+        cell(r#"<w:vMerge w:val="restart"/>"#, &paragraph(1, "merged")),
+        blank(2),
+        blank(3),
+        cell("", &paragraph(4, "below")),
+        cell("", &paragraph(5, "last")),
+    ];
+    let xml = table_document(&rows.concat(), 1);
+    for (from, to, texts, spans) in [
+        (1, 1, &["merged", "below", "last"][..], &[2, 0, 1, 1][..]),
+        (2, 1, &["merged", "below", "last"], &[1, 1, 1]),
+        (2, 3, &["merged", "last"], &[2, 0, 1]),
+        (0, 1, &["below", "last"], &[1, 1]),
+    ] {
+        let (doc, _) = open(&xml);
+        let at = |row| CellLoc::new("body", 0, row, 0);
+        doc.delete_row(&ctx(), &TableRange::new(at(from), at(to)))
+            .unwrap();
+        let payload = doc.table_payload(&at(0).table()).unwrap();
+        let rows = serde_json::to_value(&payload["rows"]).unwrap();
+        let actual: Vec<_> = (rows.as_array().unwrap().iter())
+            .map(|row| row["cells"][0]["tcPr"]["rowspan"].as_f64().unwrap_or(0.0) as i32)
+            .collect();
+        assert_eq!(actual, spans, "{from}..{to}: {rows}");
+        let live: Vec<_> = (rows.as_array().unwrap().iter())
+            .filter_map(|row| row["cells"][0]["story"].as_str())
+            .map(|story| doc.paragraphs(story).unwrap()[0].text.clone())
+            .collect();
+        assert_eq!(live, texts, "{from}..{to}");
+        // The native save refuses any deleted table row, and must not take this one for no edit.
+        assert!(doc.save_docx().is_err(), "{from}..{to}");
     }
 }

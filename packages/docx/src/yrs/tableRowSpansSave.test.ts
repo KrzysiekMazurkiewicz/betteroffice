@@ -54,6 +54,7 @@ describe.each([...SAVE_PATHS])('%s: a merge over whole rows', (path) => {
     ['a row inserted at the end', insert(2, 'below'), [OWNER, COVERED, PLAIN], 4],
     ['the last row deleted', remove(2), [OWNER, COVERED], 2],
     ['the merged rows deleted', remove(0), [PLAIN], 1],
+    ['the covered row deleted', remove(1), [OWNER, PLAIN], 2],
     ['a paragraph split in the merged cell', splitParagraph('merged'), [COVERED, PLAIN], 3],
     ['a paragraph split in another cell', splitParagraph('left'), [OWNER, COVERED], 3],
     ['a paragraph split before the table', splitParagraph('before'), [OWNER, COVERED, PLAIN], 3],
@@ -62,7 +63,7 @@ describe.each([...SAVE_PATHS])('%s: a merge over whole rows', (path) => {
     const xml = documentXml(await save(path, source, edit));
     expect(xml).toContain(FIELD);
     for (const source of kept) expect(xml).toContain(source);
-    if (kept.length > 1 && kept[0] === OWNER) expect(xml).toContain(OWNER + COVERED);
+    if (kept.includes(COVERED) && kept[0] === OWNER) expect(xml).toContain(OWNER + COVERED);
     expect(xml.match(/<w:tr>/g)).toHaveLength(rows);
   });
 
@@ -96,6 +97,22 @@ test.each([
   for (const path of SAVE_PATHS) {
     const xml = documentXml(await save(path, source, (engine) => edit(engine as YrsSession)));
     for (const kept of ['merged', own, '<w:pStyle w:val="Heading2"/>', '<w:jc w:val="right"/>']) expect(xml).toContain(kept);
+  }
+});
+
+test('a suggested deletion of a covered row leaves the merged cell when accepted and the row when rejected', async () => {
+  for (const accept of [true, false]) {
+    const session = await createYrsSession();
+    try {
+      session.openDocx(docx(paragraph('before') + table(OWNER, COVERED, PLAIN) + paragraph('after')), true);
+      session.deleteRow({ anchor: at(1), head: at(1) }, { name: 'Ann', date: '2026-01-01T00:00:00Z' });
+      resolveOnly(session, accept);
+      const xml = documentXml((await saveYrsDocx(session)).bytes);
+      expect(xml).toContain('merged');
+      expect(xml.match(/<w:tr>/g)).toHaveLength(accept ? 2 : 3);
+    } finally {
+      session.destroy();
+    }
   }
 });
 
