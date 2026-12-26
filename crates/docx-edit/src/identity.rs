@@ -6136,7 +6136,7 @@ fn spliced_part_with<'a>(
             let Some(was) = was_keys.get(key) else {
                 // Only a table patch moves a source paragraph between cells; a row splice
                 // would leave it in the row it came from.
-                if !is.has_blocks()
+                if (rewrite || !is.has_blocks())
                     && !rows.tables.is_empty()
                     && rows.stale.contains(story.as_str())
                     && let Some(((part_index, ordinal), 0)) = source.view_of(key)

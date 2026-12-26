@@ -4,7 +4,7 @@ use std::ops::Range;
 use serde_json::Value;
 
 use crate::paragraph_identity::{
-    ParagraphOccurrence, attribute, paragraph_occurrences, simple_table_spans, tags, unescaped,
+    ParagraphOccurrence, attribute, paragraph_occurrences, tags, unescaped,
 };
 
 use super::context::RecordedParagraphs;
@@ -348,11 +348,13 @@ impl Row {
                 .eq(other.cells.iter().map(place))
     }
 
-    /// The cells the model holds: it leaves out those merged into the one above.
-    fn modelled(&self) -> impl Iterator<Item = &Cell> {
-        self.cells
-            .iter()
-            .filter(|cell| cell.merge != Merge::Continue)
+    /// The cells of the model row `value`, which may leave out those merged into the one above.
+    fn modelled(&self, value: &Value) -> Option<Vec<&Cell>> {
+        let count = value["cells"].as_array()?.len();
+        let cells: Vec<_> = (self.cells.iter())
+            .filter(|cell| self.cells.len() == count || cell.merge != Merge::Continue)
+            .collect();
+        (cells.len() == count).then_some(cells)
     }
 }
 
@@ -630,64 +632,6 @@ pub(super) fn restructured(
     Some(result)
 }
 
-/// The edits for a table that holds the same cells as before.
-fn patch_cells(
-    paragraphs: &Paragraphs<'_>,
-    patch: &S13TablePatch,
-    source_span: &Range<usize>,
-    target_span: &Range<usize>,
-) -> Option<TableEdits> {
-    let mut result = TableEdits::default();
-    let (source, target) = (paragraphs.source, paragraphs.target);
-    let old_xml = &source[source_span.clone()];
-    let new_xml = &target[target_span.clone()];
-    let old_rows = named(old_xml, "w:tr")?;
-    let new_rows = named(new_xml, "w:tr")?;
-    let before = patch.before["rows"].as_array()?;
-    let after = patch.after["rows"].as_array()?;
-    if old_rows.len() != before.len()
-        || new_rows.len() != after.len()
-        || before.len() != after.len()
-    {
-        return None;
-    }
-    for (at, before) in before.iter().enumerate() {
-        let cells = stories(before)?.len();
-        if named(&old_xml[old_rows[at].clone()], "w:tc")?.len() != cells
-            || named(&new_xml[new_rows[at].clone()], "w:tc")?.len() != cells
-        {
-            return None;
-        }
-    }
-    let metadata = metadata_edits(old_xml, new_xml, source_span.start, patch)?;
-    result.edits.extend(metadata);
-    for (at, row) in new_rows.iter().enumerate() {
-        if before[at] == after[at] {
-            continue;
-        }
-        let target_row = target_span.start + row.start..target_span.start + row.end;
-        let source_row =
-            source_span.start + old_rows[at].start..source_span.start + old_rows[at].end;
-        let reason = row_reason(&before[at], &after[at]);
-        for paragraph in &paragraphs.source_paragraphs {
-            if source_row.contains(&paragraph.tag.start) {
-                result.paragraphs.insert(paragraph.ordinal);
-            }
-        }
-        result
-            .inserted
-            .extend(paragraphs.insertions(target_row.clone()));
-        result
-            .reasons
-            .push(reason.unwrap_or_else(|| "table:properties".to_owned()));
-        let xml = paragraphs.replacement(target_row)?;
-        if xml != source[source_row.clone()] {
-            result.edits.push((source_row, 2, xml));
-        }
-    }
-    Some(result)
-}
-
 fn applied(source: &str, range: Range<usize>, mut edits: Vec<Edit>) -> Option<String> {
     edits.sort_by_key(|(span, rank, _)| (span.start, *rank));
     let mut output = String::with_capacity(range.len());
@@ -788,8 +732,8 @@ impl Rewriter<'_> {
         let paragraphs = self.paragraphs;
         let ((old, before), (new, after)) = (old, new);
         let values = after["cells"].as_array()?;
-        let kept: Vec<_> = new
-            .modelled()
+        let modelled = new.modelled(after)?;
+        let kept: Vec<_> = (modelled.iter())
             .zip(values)
             .map(|(cell, value)| {
                 let (source, before) = *cells.get(value["story"].as_str()?)?;
@@ -815,7 +759,7 @@ impl Rewriter<'_> {
         };
         let mut kept = kept.into_iter();
         for cell in &new.cells {
-            let source = if cell.merge == Merge::Continue {
+            let source = if modelled.len() < new.cells.len() && cell.merge == Merge::Continue {
                 // The model does not hold what a cell merged into the one above contains.
                 (old.cells.iter())
                     .find(|old| old.merge == cell.merge && old.grid == cell.grid)
@@ -842,13 +786,7 @@ impl Rewriter<'_> {
         let source = paragraphs.source;
         let before = patch.before["rows"].as_array()?;
         let after = patch.after["rows"].as_array()?;
-        let modelled = |rows: &[Row], values: &[Value]| {
-            rows.len() == values.len()
-                && rows.iter().zip(values).all(|(row, value)| {
-                    stories(value).is_some_and(|cells| cells.len() == row.modelled().count())
-                })
-        };
-        if !modelled(&old.rows, before) || !modelled(&new.rows, after) {
+        if old.rows.len() != before.len() || new.rows.len() != after.len() {
             return None;
         }
         let mut edits = metadata_edits(
@@ -860,8 +798,7 @@ impl Rewriter<'_> {
         let mut cells = BTreeMap::new();
         let mut homes = BTreeMap::new();
         for (at, (row, value)) in old.rows.iter().zip(before).enumerate() {
-            for ((cell, value), story) in row
-                .modelled()
+            for ((cell, value), story) in (row.modelled(value)?.into_iter())
                 .zip(value["cells"].as_array()?)
                 .zip(stories(value)?)
             {
@@ -967,7 +904,6 @@ pub(super) fn patch_tables(
         return Some(result);
     }
     let paragraphs = Paragraphs::new(source, target, recorded, rendered)?;
-    let simple = simple_table_spans(source)?;
     let mut tables: Vec<_> = patches
         .iter()
         .zip(located(source, target, recorded, patches)?)
@@ -981,16 +917,14 @@ pub(super) fn patch_tables(
         done: Vec::new(),
     };
     for (patch, (old, new)) in &tables {
-        if let Some(new) = new
-            && keeps_cells(patch)
-            && simple.contains(&old.span)
-            && let Some(patched) = patch_cells(&paragraphs, patch, &old.span, &new.span)
-        {
-            result.paragraphs.extend(patched.paragraphs);
-            result.inserted.extend(patched.inserted);
-            result.reasons.extend(patched.reasons);
-            rewriter.edits.extend(patched.edits);
-            continue;
+        if keeps_cells(patch) {
+            let rows = patch.before["rows"].as_array()?.iter();
+            let changed = rows
+                .zip(patch.after["rows"].as_array()?)
+                .filter(|(before, after)| before != after);
+            result.reasons.extend(changed.map(|(before, after)| {
+                row_reason(before, after).unwrap_or_else(|| "table:properties".to_owned())
+            }));
         }
         let edits = match new {
             Some(new) => match rewriter.table(patch, old, new) {

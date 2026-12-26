@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { rezipPartsToArrayBuffer, toBytes } from '../docx/rezip/parts';
 import { unzipContainer } from '../wasm/opc';
-import type { YrsCellLoc } from './index';
+import { decodeDocxHostJson, type YrsCellLoc } from './index';
 import { closeCommandEngines, openCommandEngine, TIMEOUT, type OpenedCommandArm } from './residentCommandTestSupport';
 
 const paragraph = (content: string, attributes = '') => `<w:p${attributes}>${content}</w:p>`;
@@ -38,7 +38,8 @@ const documentXml = (bytes: Uint8Array, part = 'word/document.xml') =>
   new TextDecoder().decode(unzipContainer(bytes)[part]);
 
 async function save(arm: Arm): Promise<Uint8Array> {
-  return new Uint8Array(await arm.engine.save(arm.bytes.slice(), arm.hostJson ?? '', undefined, [], { full: false }));
+  const comments = decodeDocxHostJson(arm.hostJson!, arm.bytes.slice()).document.package.document.comments ?? [];
+  return new Uint8Array(await arm.engine.save(arm.bytes.slice(), arm.hostJson!, undefined, comments, { full: false }));
 }
 
 function storyOf(arm: Arm, value: string): string {

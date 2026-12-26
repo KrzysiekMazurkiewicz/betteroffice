@@ -358,7 +358,10 @@ fn complex_source_tables_are_rewritten_alone() {
         let first = &xml[first.start..first.start + xml[first].rfind("</w:tc>").unwrap()];
         assert!(output.contains(first), "{output}");
         assert!(output.contains(r#"w:fill="112233""#), "{output}");
-        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            warnings,
+            [r#"DOCX_MINIMAL_PATCH replace counts {"table:backgroundColor":1}"#]
+        );
     }
 }
 
@@ -611,7 +614,7 @@ fn clear_continuations(model: &mut Value) {
 }
 
 #[test]
-fn merging_vertical_columns_rewrites_only_the_table() {
+fn merging_vertical_columns_uses_the_base_story_fallback() {
     let top = (0..3)
         .map(|column| {
             table_cell(
@@ -653,7 +656,7 @@ fn merging_vertical_columns_rewrites_only_the_table() {
             .unwrap()
             .extend(removed["content"].as_array().unwrap().iter().cloned());
     }
-    let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
+    let (output, warnings) = save_with_base_fallback(&xml, &doc, model);
     assert!(warnings.is_empty(), "{warnings:?}");
     assert!(output.contains(r#"<w:gridSpan w:val="2"/>"#));
 }
@@ -921,7 +924,7 @@ fn insert_before_uses_the_base_row_splice_and_preserves_suggested_insertion() {
 }
 
 #[test]
-fn appending_beside_continuations_rewrites_only_the_table() {
+fn appending_beside_continuations_uses_the_base_story_fallback() {
     let restart = table_cell(r#"<w:vMerge w:val="restart"/>"#, &paragraph(1, "abc"));
     let continuation = table_cell(
         r#"<w:vMerge/><w:shd w:fill="ABCDEF"/>"#,
@@ -942,7 +945,7 @@ fn appending_beside_continuations_rewrites_only_the_table() {
         .as_array_mut()
         .unwrap()
         .push(inserted);
-    let (_, warnings) = save_rewriting_the_table(&xml, &doc, model);
+    let (_, warnings) = save_with_base_fallback(&xml, &doc, model);
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
@@ -1113,7 +1116,10 @@ fn grid_offset_properties_rewrite_only_the_table() {
     model_cell(&mut model, 0)["formatting"]["shading"] = json!({"fill": {"rgb": "112233"}});
     let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
     assert!(output.contains(r#"w:fill="112233""#));
-    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        warnings,
+        [r#"DOCX_MINIMAL_PATCH replace counts {"table:backgroundColor":1}"#]
+    );
 }
 
 #[test]
@@ -1183,7 +1189,7 @@ fn authored_span_after_grid_before_survives_lowering_and_saving() {
 }
 
 #[test]
-fn merges_keep_the_paragraphs_of_other_continuations() {
+fn merges_with_continuation_paragraphs_use_the_base_story_fallback() {
     for replace_row in [false, true] {
         let owners = (1..=3)
             .map(|id| table_cell(r#"<w:vMerge w:val="restart"/>"#, &paragraph(id, "abc")))
@@ -1240,9 +1246,16 @@ fn merges_keep_the_paragraphs_of_other_continuations() {
                 .unwrap()
                 .extend(removed["content"].as_array().unwrap().iter().cloned());
         }
-        let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
-        assert!(output.contains(&hidden), "{output}");
-        assert!(warnings.is_empty(), "{warnings:?}");
+        let (output, warnings) = save_with_base_fallback(&xml, &doc, model);
+        assert_reports_dropped(&warnings, &["w:p"]);
+        assert!(
+            warnings[0].contains(r#""text":"hidden one""#),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings[0].contains(r#""text":"hidden two""#),
+            "{warnings:?}"
+        );
         if replace_row {
             assert!(output.contains(r#"w:fill="112233""#));
         }
@@ -1250,7 +1263,7 @@ fn merges_keep_the_paragraphs_of_other_continuations() {
 }
 
 #[test]
-fn markers_between_rows_use_the_base_story_fallback() {
+fn continuation_markers_follow_the_base_story_fallback() {
     let owner = table_cell(r#"<w:vMerge w:val="restart"/>"#, &paragraph(1, "abc"));
     let hidden = concat!(
         r#"<w:p w14:paraId="00000002"><w:bookmarkStart w:id="7" w:name="Kept"/>"#,
@@ -1279,14 +1292,8 @@ fn markers_between_rows_use_the_base_story_fallback() {
             .as_array_mut()
             .unwrap()
             .push(inserted);
-        if outside_markers {
-            let (_, warnings) = save_with_base_fallback(&xml, &doc, model);
-            assert_reports_dropped(&warnings, &["w:p", "w:bookmarkStart", "w:bookmarkEnd"]);
-        } else {
-            let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
-            assert!(output.contains(hidden), "{output}");
-            assert!(warnings.is_empty(), "{warnings:?}");
-        }
+        let (_, warnings) = save_with_base_fallback(&xml, &doc, model);
+        assert_reports_dropped(&warnings, &["w:p", "w:bookmarkStart", "w:bookmarkEnd"]);
     }
 }
 
@@ -1935,4 +1942,34 @@ fn a_deleted_table_a_comment_reaches_out_of_uses_the_base_story_fallback() {
     model["sections"][0]["contentEnd"] = json!(2);
     let (output, _) = save_with_base_fallback(&xml, &doc, model);
     assert!(!output.contains("abc"), "{output}");
+}
+
+#[test]
+fn a_permission_range_that_leaves_the_table_keeps_both_ends() {
+    let start = paragraph(1, "abc").replace("<w:r ", r#"<w:permStart w:id="5"/><w:r "#);
+    let end = paragraph(91, "tail").replace("</w:p>", r#"<w:permEnd w:id="5"/></w:p>"#);
+    let xml = table_document(&format!("<w:tr>{}</w:tr>", table_cell("", &start)), 1)
+        .replace(&paragraph(91, "tail"), &end)
+        .replacen("<w:tbl>", &format!("{}<w:tbl>", paragraph(80, "before")), 1);
+    let (doc, mut model) = open(&xml);
+    doc.delete_table(&ctx(), &TableLocator::new("body", 0))
+        .unwrap();
+    model["content"].as_array_mut().unwrap().remove(1);
+    model["sections"][0]["contentEnd"] = json!(3);
+    let (output, warnings) = save(&xml, &doc, model);
+    assert_eq!(
+        output.matches(r#"<w:permStart w:id="5"/>"#).count(),
+        1,
+        "{output}"
+    );
+    assert_eq!(
+        output.matches(r#"<w:permEnd w:id="5"/>"#).count(),
+        1,
+        "{output}"
+    );
+    assert!(
+        output.ends_with(&xml[xml.find("<w:tbl><w:tblPr><w:tblCaption").unwrap()..]),
+        "{output}"
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
 }
