@@ -2,6 +2,7 @@ import { useCallback, useState, type MouseEvent } from 'react';
 import { IMAGE_LAYOUT_OPTIONS, type ImageLayoutTarget } from '@betteroffice/docx/docx';
 import type { TranslationKey } from '@betteroffice/docx-i18n';
 import type { PeerlessEditSessionBinding } from '../hooks/usePeerlessEditSession';
+import { notifySuggestionRefused } from '../../toolbar/activation';
 import { TextContextMenu, type TextContextAction, type TextContextMenuItem } from '../../TextContextMenu';
 import { evaluateDocxCommand, type DocxCommandEnvironment } from '../../../commands/evaluate';
 import { DocxCommandAdmissionError } from '../../../commands/createDocxCommandStore';
@@ -330,7 +331,7 @@ export function useWorkerContextMenu(options: {
       }
       if (action === 'addComment') await options.beginAddComment?.();
       else if (action === 'delete' && selection) current.commands.submit({ kind: 'replaceSelection', payload: { text: '', selection } }, { fence: true, source: 'paste' });
-      else await options.commands.execute('tableAction', action as never);
+      else notifySuggestionRefused(await options.commands.execute('tableAction', action as never), t);
     } catch (error) { options.onError?.(error instanceof Error ? error : new Error(String(error))); }
   };
   const applyObject = async (intent: PeerlessPropertyIntent) => {

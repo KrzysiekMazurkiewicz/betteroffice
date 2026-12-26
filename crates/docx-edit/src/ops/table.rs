@@ -1863,12 +1863,6 @@ fn remove_row_at(
     Ok(())
 }
 
-fn rows_without_deletion(data: &TableData) -> Vec<usize> {
-    (0..data.rows.len())
-        .filter(|&row| matching_row_revision(data.rows[row].tr_pr.get(TR_DEL), None).is_none())
-        .collect()
-}
-
 pub(crate) fn table_removed_in_view<T: ReadTxn>(table: &MapRef, txn: &T, accept: bool) -> bool {
     let Ok(data) = read_table(table, txn) else {
         return false;
@@ -2753,8 +2747,8 @@ impl EditingDoc {
         receipt(locator, Some(&data), created, Vec::new(), new_para_ids)
     }
 
-    /// Marks `rows` deleted under one revision, leaving their content in place. Without rows
-    /// nothing changes and the receipt names no revision.
+    /// Marks `rows` deleted under one revision, leaving their content in place. Rows with a
+    /// pending deletion keep it; when all have one, the receipt names no revision.
     fn suggest_row_deletion(
         &self,
         ctx: &EditCtx,
@@ -2762,8 +2756,10 @@ impl EditingDoc {
         locator: TableLocator,
         table: &MapRef,
         mut data: TableData,
-        rows: Vec<usize>,
+        rows: Range<usize>,
     ) -> OpResult<TableReceipt> {
+        let marked = |row| matching_row_revision(data.rows[row].tr_pr.get(TR_DEL), None).is_some();
+        let rows: Vec<usize> = rows.filter(|&row| !marked(row)).collect();
         if rows.is_empty() {
             return receipt(locator, Some(&data), Vec::new(), Vec::new(), Vec::new());
         }
@@ -2791,7 +2787,7 @@ impl EditingDoc {
         let mut data = read_table(&table, &txn)?;
         let rect = checked_rect(&data, range)?;
         if ctx.is_suggesting() {
-            let rows = (rect.top..rect.bottom).collect();
+            let rows = rect.top..rect.bottom;
             return self.suggest_row_deletion(ctx, &mut txn, locator, &table, data, rows);
         }
         if rect.top == 0 && rect.bottom == data.rows.len() {
@@ -2833,8 +2829,8 @@ impl EditingDoc {
     }
 
     /// Deletes every grid column touched by `range`. Colspans crossing the
-    /// deletion band shrink. Deleting all columns removes the whole table, or
-    /// suggests that while suggesting; other column deletions are never tracked.
+    /// deletion band shrink. When no cell is left the whole table is removed, or
+    /// suggested for deletion while suggesting; other column deletions are never tracked.
     pub fn delete_column(&self, ctx: &EditCtx, range: &TableRange) -> OpResult<TableReceipt> {
         let locator = range.anchor.table();
         let _watch = self.watch_provenance(crate::provenance::WatchKind::All);
@@ -2842,10 +2838,12 @@ impl EditingDoc {
         let (parent_story, table, table_story_index) = table_at(&txn, &locator)?;
         let mut data = read_table(&table, &txn)?;
         let rect = checked_rect(&data, range)?;
-        let (_, columns) = anchors(&data)?;
-        if rect.left == 0 && rect.right == columns {
+        let (cell_anchors, columns) = anchors(&data)?;
+        if cell_anchors.iter().all(|anchor| {
+            rect.left <= anchor.column && anchor.column + anchor.colspan <= rect.right
+        }) {
             if ctx.is_suggesting() {
-                let rows = rows_without_deletion(&data);
+                let rows = 0..data.rows.len();
                 return self.suggest_row_deletion(ctx, &mut txn, locator, &table, data, rows);
             }
             return delete_table_in_txn(
@@ -2857,7 +2855,6 @@ impl EditingDoc {
             );
         }
         let removed_columns = rect.right - rect.left;
-        let (cell_anchors, _) = anchors(&data)?;
         let ends = row_cell_ends(data.rows.len(), &cell_anchors);
         let mut kept = Vec::new();
         let mut deleted = Vec::new();
@@ -2893,10 +2890,6 @@ impl EditingDoc {
                 resize_omissions(row, end, rect.left..rect.right, 0, &data.grid)?;
             }
         }
-        if data.rows.is_empty() {
-            parent_story.remove_range(&mut txn, table_story_index, 1);
-            return receipt(locator, None, Vec::new(), deleted, Vec::new());
-        }
         write_table(&mut txn, &table, &data);
         receipt(locator, Some(&data), Vec::new(), deleted, Vec::new())
     }
@@ -2917,7 +2910,7 @@ impl EditingDoc {
             read => read?,
         };
         if ctx.is_suggesting() {
-            let rows = rows_without_deletion(&data);
+            let rows = 0..data.rows.len();
             return self.suggest_row_deletion(ctx, &mut txn, locator.clone(), &table, data, rows);
         }
         delete_table_in_txn(&mut txn, locator, &parent_story, table_story_index, &data)
@@ -4447,6 +4440,61 @@ mod tests {
                                 .collect();
                             assert_eq!(marks(&doc), expected, "{steps:?}");
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn suggested_row_deletion_leaves_an_earlier_row_deletion_apart() {
+        let doc = seed_table();
+        let bob = EditCtx::local("Bob", "2026-01-02T00:00:00Z").suggesting();
+        let second = TableRange::cell(cell(1, 0));
+        let author = |row: usize| table_value(&doc).2[row]["trPr"][TR_DEL]["author"].clone();
+        doc.delete_row(&bob, &second).unwrap();
+        let both = TableRange::new(cell(0, 0), cell(1, 0));
+        let deletion = doc.delete_row(&suggesting(), &both).unwrap();
+        assert_eq!((author(0), author(1)), ("Ada".into(), "Bob".into()));
+        let again = doc.delete_row(&suggesting(), &second).unwrap();
+        assert!(again.revision_ids.is_empty());
+        let target = crate::ChangeTarget::Revision(deletion.revision_ids[0].clone());
+        doc.reject_change(&direct(), &target).unwrap();
+        assert_eq!(
+            (author(0), author(1)),
+            (serde_json::Value::Null, "Bob".into())
+        );
+    }
+
+    #[test]
+    fn deleting_every_cell_by_columns_deletes_the_table_beside_grid_offsets() {
+        for (before, after) in [(1, 0), (0, 1), (1, 1)] {
+            let cells = 4 - before - after;
+            let props = offset_xml(before, after, 1000, 1000);
+            let row = format!(
+                "<w:tr>{props}{}</w:tr>",
+                "<w:tc><w:tcPr/><w:p/></w:tc>".repeat(cells)
+            );
+            let body = format!(
+                "<w:tbl><w:tblPr/><w:tblGrid>{}</w:tblGrid>{}</w:tbl>",
+                r#"<w:gridCol w:w="1000"/>"#.repeat(4),
+                row.repeat(2)
+            );
+            let bytes = crate::seed::fixture::Package::new(&body).bytes();
+            let every_cell = TableRange::new(cell(0, before as u32), cell(1, (3 - after) as u32));
+            for suggest in [true, false] {
+                let doc = EditingDoc::new(73);
+                crate::seed_from_docx(&doc, &bytes).unwrap();
+                let ctx = if suggest { suggesting() } else { direct() };
+                let receipt = doc.delete_column(&ctx, &every_cell).unwrap();
+                assert_eq!(receipt.deleted_table, !suggest);
+                assert_eq!(receipt.deleted_story_ids.len(), if suggest { 0 } else { cells * 2 });
+                assert_eq!(receipt.revision_ids.len(), usize::from(suggest));
+                if suggest {
+                    let (_, _, rows) = table_value(&doc);
+                    for row in rows.as_array().unwrap() {
+                        assert_eq!(row["trPr"][TR_DEL]["author"], "Ada");
+                        assert_eq!(row["cells"].as_array().unwrap().len(), cells);
                     }
                 }
             }

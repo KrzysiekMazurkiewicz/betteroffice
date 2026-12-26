@@ -882,6 +882,8 @@ test('table structure actions submit the worker table commands without a selecti
     .toEqual(cases.map(([, intent]) => ({ intent, options: { fence: true } })));
   submit.mockImplementation(() => ({ status: 'submitted', ticket: { ack: Promise.resolve({ status: 'refused', reason: 'invalid-cell-target' }) } }));
   expect(await controller.commands.store.execute('tableAction', 'deleteRow')).toMatchObject({ ok: false, failure: { code: 'command-failed' } });
+  submit.mockImplementation(() => ({ status: 'submitted', ticket: { ack: Promise.resolve({ status: 'refused', reason: 'unsupported-suggesting' }) } }));
+  expect(await controller.commands.store.execute('tableAction', 'mergeCells')).toMatchObject({ ok: false, failure: { code: 'suggesting-unsupported' } });
 });
 
 test('table border actions submit hybrid presets and pen state', async () => {

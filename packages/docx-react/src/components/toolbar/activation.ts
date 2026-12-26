@@ -1,3 +1,5 @@
+import type { TranslationKey } from '@betteroffice/docx-i18n';
+import { toast } from 'sonner';
 import { docxCommandController } from '../../commands/createDocxCommandStore';
 import type { DocxCommandResult, DocxCommandStore } from '../../commands/types';
 
@@ -31,6 +33,11 @@ export function restoreFocusAfterPointer(store: DocxCommandStore, result: DocxCo
   track();
   if (modality !== 'pointer' || (result.ok && result.status === 'opened')) return;
   requestAnimationFrame(() => docxCommandController(store)?.focusEditor());
+}
+
+/** Says why a table command was refused while suggesting; the menus cannot tell before it runs. */
+export function notifySuggestionRefused(result: DocxCommandResult, t: (key: TranslationKey) => string): void {
+  if (!result.ok && result.failure.code === 'suggesting-unsupported') toast(t('commands.reasons.suggestingUnsupported'));
 }
 
 /** Returns focus to the document, as after committing a font size. */

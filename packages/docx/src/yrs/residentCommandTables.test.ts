@@ -773,6 +773,51 @@ test('suggesting_refuses_to_merge_cells_of_rows_with_different_pending_changes',
   expect(payload(shared)).toBeNull();
 }, TIMEOUT);
 
+const offsetTable = (rows: string[], offsets = rows.map(() => '<w:gridBefore w:val="1"/>')) =>
+  `<w:tbl><w:tblGrid>${'<w:gridCol w:w="2000"/>'.repeat(3)}</w:tblGrid>${rows.map((row, index) => `<w:tr><w:trPr>${offsets[index]}</w:trPr>${row}</w:tr>`).join('')}</w:tbl>`;
+const deleteColumns = (arm: Arm) => execute(arm, tableCommand(arm, 'deleteTableColumn', { suggesting: ada }));
+
+test('suggesting_the_deletion_of_every_cell_beside_a_row_offset_marks_the_rows', async () => {
+  for (const [offset, left] of [['<w:gridBefore w:val="1"/>', 1], ['<w:gridAfter w:val="1"/>', 0]] as const) {
+    const rows = [cell('A') + cell('B'), cell('C') + cell('D')];
+    const arm = await inCell('A', paragraph('Before') + offsetTable(rows, rows.map(() => offset)) + paragraph('After'));
+    const before = JSON.stringify(payload(arm));
+    pickCells(arm, [0, left], [1, left + 1]);
+    expect(deleteColumns(arm).status).toBe('applied');
+    expect(rowMarks(arm)).toEqual(['-/Ada', '-/Ada']);
+    expect(resolveBy(arm, 'Ada', 'rejectRevision')).toBe('applied');
+    expect(JSON.stringify(payload(arm))).toBe(before);
+  }
+}, TIMEOUT);
+
+test('suggesting_refuses_a_column_deletion_that_removes_a_row_with_a_pending_change', async () => {
+  const rows = [cell('A') + cell('B') + cell('C'), cell('D')];
+  const late = paragraph('Before') + offsetTable(rows, ['', '<w:gridBefore w:val="2"/>']) + paragraph('After');
+  for (const kind of ['deleteTableRow', 'insertTableRow'] as const) {
+    const arm = await inCell('D', late);
+    expect(suggestRow(arm, kind)).toBe('applied');
+    const before = JSON.stringify(payload(arm));
+    pickCells(arm, [0, 2], [0, 2]);
+    expect(deleteColumns(arm)).toMatchObject({ status: 'refused', reason: 'unsupported-suggesting' });
+    expect(JSON.stringify(payload(arm))).toBe(before);
+    pickCells(arm, [0, 0], [0, 0]);
+    expect(deleteColumns(arm).status).toBe('applied');
+    expect(payload(arm)!.rows).toHaveLength(kind === 'insertTableRow' ? 3 : 2);
+  }
+}, TIMEOUT);
+
+test('suggesting_the_deletion_of_a_row_keeps_an_earlier_deletion', async () => {
+  const arm = await inCell('C');
+  expect(suggestRow(arm, 'deleteTableRow')).toBe('applied');
+  pickCells(arm, [0, 0], [1, 0]);
+  const suggest = () => execute(arm, tableCommand(arm, 'deleteTableRow', { suggesting: ada })).status;
+  expect(suggest()).toBe('applied');
+  expect(rowMarks(arm)).toEqual(['-/Ada', '-/Bob']);
+  expect(suggest()).toBe('noop');
+  expect(resolveBy(arm, 'Ada', 'rejectRevision')).toBe('applied');
+  expect(rowMarks(arm)).toEqual(['-/-', '-/Bob']);
+}, TIMEOUT);
+
 test('suggesting_a_merge_reads_the_rows_an_existing_merged_cell_reaches', async () => {
   const merged = paragraph('Before') + table([
     cell('A', '<w:vMerge w:val="restart"/>') + cell('B', '<w:vMerge w:val="restart"/>') + cell('E'),

@@ -1,6 +1,7 @@
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { afterAll, afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { en } from '@betteroffice/docx-i18n';
+import { toast } from 'sonner';
 import type { DocxCommandPayload, DocxWorkerEditSession } from '@betteroffice/docx/worker';
 import type { DocxClipboardFragment } from '@betteroffice/docx/yrs';
 import type { CommandTicket, TicketOutcome } from '../../../../../../shared/office-session/commands/types';
@@ -181,11 +182,11 @@ const range = (story: string, from: number, to: number, sticky: number) => ({
 const inTable = (tableIndex: number, rowIndex: number) => ({ tableContext: { story: 'body', tableIndex, rowIndex, columnIndex: 0,
   rowCount: 2, columnCount: 2, hasMultiCellSelection: false, canSplitCell: false } });
 
-async function clickAfterRepublish(label: string, republish: (snapshot: Record<string, unknown>) => void) {
+async function clickAfterRepublish(label: string, republish: (snapshot: Record<string, unknown>) => void, result: unknown = { ok: true }) {
   const snapshot: Record<string, unknown> = { identity: { session: 's', incarnation: 1, epoch: 1 }, version: 1, throughSeq: 1,
     workerSelection: range('body:t0:r0c0', 0, 2, 1), editState: inTable(0, 0), geometry: null };
   const submit = mock((_command: unknown) => {});
-  const execute = mock(async (..._args: unknown[]) => ({ ok: true }));
+  const execute = mock(async (..._args: unknown[]) => result);
   const clipboard = mock(async (_cut: boolean) => {});
   const onError = mock((_error: Error) => {});
   const binding = { viewStore: { getSnapshot: () => snapshot }, commands: { submit } };
@@ -218,6 +219,14 @@ test('context menu acts after a version bump and a sticky-only selection republi
   expect(cleared.onError).not.toHaveBeenCalled();
   expect(cleared.submit.mock.calls[0]![0]).toEqual({ kind: 'replaceSelection',
     payload: { text: '', selection: range('body:t0:r0c0', 0, 2, 1) } });
+});
+
+test('context menu says that a refused table change cannot be a suggestion', async () => {
+  const before = toast.getHistory().length;
+  await clickAfterRepublish('table.mergeCells', () => {});
+  expect(toast.getHistory()).toHaveLength(before);
+  await clickAfterRepublish('table.mergeCells', () => {}, { ok: false, failure: { code: 'suggesting-unsupported', message: '' } });
+  expect(toast.getHistory().slice(before)).toEqual([expect.objectContaining({ title: 'commands.reasons.suggestingUnsupported' })]);
 });
 
 test.each(['cut', 'copy'] as const)('context menu %s uses the clipboard adapter for the opened range', async action => {

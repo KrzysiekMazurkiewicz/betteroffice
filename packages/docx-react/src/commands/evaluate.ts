@@ -205,7 +205,7 @@ const SUPPORTED_TABLE_OBJECT_ACTIONS: ReadonlySet<string> = new Set([
   'applyTableStyle',
 ]);
 
-/** Row and table changes are tracked; columns and merged cells change directly, as in Word. */
+/** Rows and whole tables are tracked; columns, merged and split cells change directly. */
 const SUGGESTING_TABLE_ACTIONS: ReadonlySet<string> = new Set([
   'addRowAbove',
   'addRowBelow',

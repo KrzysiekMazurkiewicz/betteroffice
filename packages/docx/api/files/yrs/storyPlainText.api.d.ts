@@ -60,6 +60,8 @@ export declare function expandedCellRange(anchors: readonly TableCellAnchor[], r
  * Resolving one of those rows would then keep or drop text of the other.
  */
 export declare function mergeMixesRowSuggestions(payload: TablePayload, range: YrsTableRange): boolean;
+/** @internal Whether deleting the columns of `range` removes a row with a pending insertion or deletion, but not the table. */
+export declare function columnDeletionDropsSuggestedRow(payload: TablePayload, range: YrsTableRange): boolean;
 /** @internal Story offset of `loc`: the paragraph's span start plus the loc offset. */
 export declare function storyOffsetForLoc(reader: Pick<YrsSession, 'locateParagraph'>, loc: YrsLoc): number;
 export {};

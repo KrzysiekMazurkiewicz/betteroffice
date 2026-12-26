@@ -152,6 +152,7 @@ import {
   yrsImageGeometryForProjectedNode,
   yrsImageTransformForProjectedNode,
   yrsHyperlinkAtSelection,
+  yrsColumnDeletionDropsSuggestedRow,
   yrsMergeMixesRowSuggestions,
   yrsSelectionNearTable,
   yrsTableSelectionRange,
@@ -1493,6 +1494,7 @@ const PagedEditorComponent = forwardRef<PagedEditorRef, PagedEditorProps>(
                 setYrsSelectionInCell(session, surviving);
               }
             } else if (command.type === 'tableDeleteColumn') {
+              if (structuralAuthor && yrsColumnDeletionDropsSuggestedRow(session, target.range)) return false;
               const receipt = session.deleteColumn(target.range, structuralAuthor);
               if (receipt.deletedTable) {
                 if (nearTable) session.setSelection(nearTable);

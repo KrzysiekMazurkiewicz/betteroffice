@@ -247,6 +247,15 @@ export function mergeMixesRowSuggestions(payload: TablePayload, range: YrsTableR
   return new Set(states).size > 1;
 }
 
+/** @internal Whether deleting the columns of `range` removes a row with a pending insertion or deletion, but not the table. */
+export function columnDeletionDropsSuggestedRow(payload: TablePayload, range: YrsTableRange): boolean {
+  const { anchors } = tableAnchors(payload);
+  const { left, right } = expandedCellRange(anchors, range);
+  const kept = anchors.filter((anchor) => anchor.column < left || anchor.column + anchor.colspan > right);
+  return kept.length > 0 && payload.rows.some(({ trPr }, row) => !!(trPr?.trIns || trPr?.trDel) &&
+    !kept.some((anchor) => anchor.row <= row && row < anchor.row + anchor.rowspan));
+}
+
 /** @internal Story offset of `loc`: the paragraph's span start plus the loc offset. */
 export function storyOffsetForLoc(reader: Pick<YrsSession, 'locateParagraph'>, loc: YrsLoc): number {
   const span = reader.locateParagraph(loc.story, loc.paraId);

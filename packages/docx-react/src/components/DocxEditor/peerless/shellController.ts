@@ -416,7 +416,7 @@ export function createPeerlessShellController(initial: Options) {
     if (current !== binding) return replaced;
     if (outcome.status === 'applied' || outcome.status === 'noop') return { result: { ok: true, status: outcome.status === 'applied' ? 'executed' : 'noop' }, seq: outcome.seq };
     const code = outcome.reason === 'read-only' ? 'read-only' : outcome.reason === 'revision-required' ? 'revision-required'
-      : outcome.reason === 'unknown-revision' ? 'revision-not-found' : 'command-failed';
+      : outcome.reason === 'unknown-revision' ? 'revision-not-found' : outcome.reason === 'unsupported-suggesting' ? 'suggesting-unsupported' : 'command-failed';
     return { result: { ok: false, failure: { code, message: outcome.reason ?? 'Worker command failed.' } }, seq: outcome.seq };
   };
   const settleCommand = async (current: PeerlessEditSessionBinding, held: PeerlessAdmissionResult): Promise<DocxCommandResult> =>

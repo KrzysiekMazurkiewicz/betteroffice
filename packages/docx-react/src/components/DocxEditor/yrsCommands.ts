@@ -13,7 +13,7 @@ import type {
   YrsTableLoc,
   YrsTableRange,
 } from '@betteroffice/docx/yrs';
-import { mergeMixesRowSuggestions, readClipboardSlice, storyOffsetForLoc, storyPlainText, tableAnchors, tablePlainText } from '@betteroffice/docx/yrs';
+import { columnDeletionDropsSuggestedRow, mergeMixesRowSuggestions, readClipboardSlice, storyOffsetForLoc, storyPlainText, tableAnchors, tablePlainText } from '@betteroffice/docx/yrs';
 import { computeSplitDialogDefaults, pixelsToEmu } from '@betteroffice/docx/utils';
 import type { ImageLayoutTarget, SetImageWrapTypeOptions } from '@betteroffice/docx/docx';
 import type { TableContextInfo } from './types';
@@ -332,6 +332,11 @@ export function yrsCellStory(session: YrsSession, at: YrsCellLoc): string | null
 export function yrsMergeMixesRowSuggestions(session: YrsSession, range: YrsTableRange): boolean {
   const payload = tablePayload(session, range.anchor);
   return !!payload && mergeMixesRowSuggestions(payload, range);
+}
+
+export function yrsColumnDeletionDropsSuggestedRow(session: YrsSession, range: YrsTableRange): boolean {
+  const payload = tablePayload(session, range.anchor);
+  return !!payload && columnDeletionDropsSuggestedRow(payload, range);
 }
 
 function cellStoryIn(payload: TablePayload, at: YrsCellLoc): string | null {

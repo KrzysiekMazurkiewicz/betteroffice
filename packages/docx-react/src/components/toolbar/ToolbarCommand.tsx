@@ -59,7 +59,7 @@ import { useFixedDropdown } from '../../hooks/useFixedDropdown';
 import { Button } from '../ui/Button';
 import { Tooltip } from '../ui/Tooltip';
 import { cn } from '../../lib/utils';
-import { restoreEditorFocus, restoreFocusAfterPointer } from './activation';
+import { notifySuggestionRefused, restoreEditorFocus, restoreFocusAfterPointer } from './activation';
 import {
   ToolbarHiddenUnitsContext,
   ToolbarOverflowContext,
@@ -530,7 +530,8 @@ function tableSubmenu(store: DocxCommandStore, t: TFunction, tools: OverflowTool
       ...(checked === undefined ? {} : { radio: true, checked }),
       disabled: !itemState.enabled,
       description: reasonOf(itemState as DocxCommandState),
-      onSelect: () => run(store, 'tableAction', action),
+      onSelect: () =>
+        void store.execute('tableAction', action).then((result) => notifySuggestionRefused(result, t)),
     };
   };
   const submenu = (id: string, label: string, entries: OverflowMenuEntry[]): OverflowMenuEntry => ({
@@ -1180,7 +1181,10 @@ function CommandTableControls() {
   const onAction = (action: DocxTableAction) =>
     void store
       .execute('tableAction', action)
-      .then((result) => restoreFocusAfterPointer(store, result));
+      .then((result) => {
+        notifySuggestionRefused(result, t);
+        restoreFocusAfterPointer(store, result);
+      });
   return (
     <span
       ref={wrapperRef}

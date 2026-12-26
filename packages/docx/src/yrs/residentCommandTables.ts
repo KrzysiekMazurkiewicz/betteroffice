@@ -1,5 +1,5 @@
 import type { YrsCellLoc, YrsLoc, YrsTableLoc, YrsTableRange } from './index';
-import { expandedCellRange, mergeMixesRowSuggestions, tableAnchors, type TableCellAnchor, type TablePayload } from './storyPlainText';
+import { columnDeletionDropsSuggestedRow, expandedCellRange, mergeMixesRowSuggestions, tableAnchors, type TableCellAnchor, type TablePayload } from './storyPlainText';
 import type {
   DocxCommandIntent,
   DocxCommandSelection,
@@ -28,7 +28,7 @@ const TABLE_COMMANDS = {
   deleteTable: true, mergeTableCells: true, splitTableCell: true, setTableCellShading: true, setTableBorders: true, setTableProperties: true,
 } satisfies Record<TableCommandKind, true>;
 
-/** Word tracks inserted and deleted rows and deleted tables, and changes columns and merged cells directly. */
+/** Rows and whole tables are tracked; columns, merged and split cells change directly. */
 const SUGGESTED_TABLE_COMMANDS: ReadonlySet<TableCommandKind> = new Set<TableCommandKind>([
   'insertTableRow', 'deleteTableRow', 'deleteTable',
   'insertTableColumn', 'deleteTableColumn', 'mergeTableCells', 'splitTableCell',
@@ -140,6 +140,10 @@ export function preflightTableCommand(
   }
   if (command.kind === 'mergeTableCells' && command.payload.suggesting !== undefined &&
     mergeMixesRowSuggestions((engine.tablePayload(resolved.table.story, resolved.table.tableIndex) as TablePayload | null)!, resolved.range)) {
+    return { reason: 'unsupported-suggesting' };
+  }
+  if (command.kind === 'deleteTableColumn' && command.payload.suggesting !== undefined &&
+    columnDeletionDropsSuggestedRow((engine.tablePayload(resolved.table.story, resolved.table.tableIndex) as TablePayload | null)!, resolved.range)) {
     return { reason: 'unsupported-suggesting' };
   }
   if (command.kind === 'splitTableCell') {

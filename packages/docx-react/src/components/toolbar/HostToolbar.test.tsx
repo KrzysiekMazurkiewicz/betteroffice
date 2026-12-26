@@ -1,5 +1,7 @@
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { en } from '@betteroffice/docx-i18n';
+import { toast } from 'sonner';
 
 const ownsDom = !GlobalRegistrator.isRegistered;
 if (ownsDom) GlobalRegistrator.register();
@@ -168,6 +170,23 @@ describe('Paste split button', () => {
     expect(screen().queryByRole('menu')).toBeNull();
     expect(harness.calls).toEqual([]);
   });
+});
+
+test('the table menu says that a refused change cannot be a suggestion', async () => {
+  const { harness, controller } = editor({ mode: 'suggesting' });
+  harness.state.result = () => ({ ok: false, failure: { code: 'suggesting-unsupported', message: '' } });
+  render(
+    <DocxCommandProvider commands={controller.store}>
+      <ToolbarCommand id="tableAction" />
+    </DocxCommandProvider>
+  );
+  const before = toast.getHistory().length;
+  fireEvent.click(screen().getByTestId('toolbar-table-more'));
+  await act(async () => { fireEvent.click(screen().getByRole('menuitem', { name: en.table.mergeCells })); });
+  expect(harness.calls).toMatchObject([{ id: 'tableAction', args: 'mergeCells' }]);
+  expect(toast.getHistory().slice(before)).toEqual([
+    expect.objectContaining({ title: en.commands.reasons.suggestingUnsupported }),
+  ]);
 });
 
 describe('host-composed toolbar', () => {
