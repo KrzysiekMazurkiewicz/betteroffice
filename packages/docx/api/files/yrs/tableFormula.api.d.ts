@@ -15,7 +15,7 @@ export declare const FORMULA_ERRORS: {
     readonly 'too-large': "Number Too Large";
 };
 export type FormulaCellError = keyof typeof FORMULA_ERRORS;
-export type FormulaErrorCode = FormulaCellError | 'syntax' | 'unknown-function' | 'argument-count' | 'picture' | 'unsupported' | 'ambiguous-number';
+export type FormulaErrorCode = FormulaCellError | 'syntax' | 'unknown-function' | 'argument-count' | 'picture' | 'unsupported' | 'ambiguous-number' | 'too-complex';
 export declare class FormulaError extends Error {
     readonly code: FormulaErrorCode;
     private readonly detail;
@@ -42,16 +42,23 @@ export declare class TableFormulas {
     private readonly read;
     private readonly language;
     private readonly rows;
-    private readonly deleted;
+    private readonly places;
     private readonly headers;
+    private readonly parts;
     private readonly shown;
+    private readonly numbers;
     private readonly reading;
+    private work;
     private mixed?;
     constructor(table: TablePayload, read: (story: string) => readonly FormulaCellPart[], language: string);
     /** What `instruction` shows in the cell of `story`. Throws a {@link FormulaError}. */
     calculate(story: string, instruction: string): string;
+    private spend;
     private evaluate;
+    /** The cells on one side of a formula, from the one beside it on. */
+    private side;
     private number;
+    private partsOf;
     /** Whether a cell of the table is {@link writtenOtherwise}, by the results stored in it. */
     private otherwise;
     /** The text of a cell, and its value where one formula makes all its digits. */

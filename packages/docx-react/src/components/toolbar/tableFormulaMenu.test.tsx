@@ -30,3 +30,17 @@ test('the table menu opens the formula dialog and updates formulas, or says why 
   await choose('Update formulas');
   expect(toast).toHaveBeenLastCalledWith('The table has no formulas.');
 });
+
+test('an editor without a worker shows the formula items disabled and says why', async () => {
+  const harness = testBinding({ table: { isInTable: true } });
+  const controller = createDocxCommandController();
+  controller.attach(harness.binding);
+  const view = render(<DocxCommandProvider commands={controller.store}><ToolbarCommand id="tableAction" /></DocxCommandProvider>);
+  fireEvent.click(view.getByRole('button', { name: 'More table options' }));
+  for (const name of [/^Formula\.\.\./, /^Update formulas/]) {
+    const item = view.getByRole('menuitem', { name });
+    expect([item.getAttribute('aria-disabled'), item.title]).toEqual(['true', 'This action is not supported yet.']);
+    await act(async () => { fireEvent.click(item); });
+  }
+  expect(harness.calls).toEqual([]);
+});
