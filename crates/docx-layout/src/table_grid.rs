@@ -396,7 +396,7 @@ fn add_span_floor(floors: &mut [f64], widths: &[f64], start: usize, span: usize,
     }
 }
 
-fn add_span_constraint(widths: &mut [f64], start: usize, span: usize, required: f64) {
+pub(crate) fn add_span_constraint(widths: &mut [f64], start: usize, span: usize, required: f64) {
     if !(required > 0.0) || start >= widths.len() {
         return;
     }
