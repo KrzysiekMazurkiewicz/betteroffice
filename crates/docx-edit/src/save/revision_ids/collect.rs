@@ -548,10 +548,12 @@ impl Visit for RunContent {
                 dirty,
                 form_data,
                 raw_form_data_xml: _,
+                fld_data,
             } => {
                 scalars!(fld_lock, dirty);
                 collector.field("charType", char_type);
                 collector.field("formData", form_data);
+                collector.field("fldData", fld_data);
             }
             Self::Drawing {
                 image,
@@ -1313,6 +1315,7 @@ record!(docx_parse::inline::SimpleField {
     instruction,
     field_type => "fieldType",
     content,
+    fld_data => "fldData",
     structured_result => "structuredResult",
     field_tree => "fieldTree",
 } tags { node_type => "type" } skip { fld_lock, dirty });
@@ -1324,6 +1327,7 @@ record!(docx_parse::inline::ComplexField {
     field_result => "fieldResult",
     formatting,
     raw_form_data_xml => "rawFormDataXml",
+    fld_data => "fldData",
     source_run_xml => "sourceRunXml",
     source_run_digest => "sourceRunDigest",
     structured_code => "structuredCode",

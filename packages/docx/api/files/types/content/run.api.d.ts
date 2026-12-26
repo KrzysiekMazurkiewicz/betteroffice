@@ -125,6 +125,8 @@ export interface FieldCharContent {
     dirty?: boolean;
     /** Legacy form data. Undefined = no form control. Macros remain inert. */
     formData?: FieldFormData;
+    /** The text of the begin character's `w:fldData`. */
+    fldData?: string;
 }
 /** Zero-width `w:commentReference` anchor for point/malformed comments. */
 export interface CommentReferenceContent {

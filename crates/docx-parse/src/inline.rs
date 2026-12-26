@@ -194,7 +194,11 @@ pub enum RunContent {
         #[serde(rename = "formData", skip_serializing_if = "Option::is_none")]
         form_data: Option<FieldFormData>,
         #[serde(skip)]
-        raw_form_data_xml: Option<String>,
+        raw_form_data_xml: Option<Box<String>>,
+        /// The text of the begin character's `w:fldData`. Boxed, as every run content is as
+        /// large as this variant.
+        #[serde(rename = "fldData", default, skip_serializing_if = "Option::is_none")]
+        fld_data: Option<Box<String>>,
     },
     #[serde(rename = "instrText")]
     InstrText { text: String },
@@ -585,8 +589,14 @@ fn parse_field_char(element: &XmlElement) -> RunContent {
         raw_form_data_xml: element
             .child_elements()
             .find(|child| child.name == "w:ffData")
-            .map(XmlElement::to_raw_inline_xml),
+            .map(|child| Box::new(child.to_raw_inline_xml())),
+        fld_data: field_data(element).map(Box::new),
     }
+}
+
+/// The text of the `w:fldData` a field or its begin character holds.
+pub(crate) fn field_data(element: &XmlElement) -> Option<String> {
+    element.child("w", "fldData").map(XmlElement::text_content)
 }
 
 fn parse_field_form_data(element: &XmlElement) -> Option<FieldFormData> {
@@ -1406,6 +1416,9 @@ pub struct SimpleField {
     pub fld_lock: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dirty: Option<bool>,
+    /// The text of the field's `w:fldData`.
+    #[serde(rename = "fldData", default, skip_serializing_if = "Option::is_none")]
+    pub fld_data: Option<String>,
     #[serde(rename = "structuredResult", skip_serializing_if = "Option::is_none")]
     pub structured_result: Option<StructuredFieldContent>,
     #[serde(rename = "fieldTree", skip_serializing_if = "Option::is_none")]
@@ -1526,6 +1539,9 @@ pub struct ComplexField {
     pub dirty: Option<bool>,
     #[serde(rename = "rawFormDataXml", skip_serializing_if = "Option::is_none")]
     pub raw_form_data_xml: Option<String>,
+    /// The text of the begin character's `w:fldData`.
+    #[serde(rename = "fldData", default, skip_serializing_if = "Option::is_none")]
+    pub fld_data: Option<String>,
     /// The run holding this field and the fields and text beside it as read, written in place
     /// of the field while the field digests to `source_run_digest`.
     #[serde(rename = "sourceRunXml", skip_serializing_if = "Option::is_none")]
@@ -1649,6 +1665,7 @@ fn parse_simple_field_at_depth(
         fld_lock: (element.parse_boolean_attribute(Some("w"), "fldLock") == Some(true))
             .then_some(true),
         dirty: (element.parse_boolean_attribute(Some("w"), "dirty") == Some(true)).then_some(true),
+        fld_data: field_data(element),
         structured_result,
         field_tree,
     })
@@ -2523,6 +2540,7 @@ pub(crate) struct OpenComplexField {
     fld_lock: bool,
     dirty: bool,
     raw_form_data_xml: Option<String>,
+    fld_data: Option<String>,
     formatting: Option<TextFormatting>,
     direction_scopes: Vec<DirectionScope>,
 }
@@ -2535,11 +2553,13 @@ impl OpenComplexField {
                 fld_lock,
                 dirty,
                 raw_form_data_xml,
+                fld_data,
                 ..
             } if char_type == "begin" => Some((
                 *fld_lock == Some(true),
                 *dirty == Some(true),
                 raw_form_data_xml.clone(),
+                fld_data.clone(),
             )),
             _ => None,
         });
@@ -2554,7 +2574,8 @@ impl OpenComplexField {
             mode: FieldMode::Code,
             fld_lock: flags.as_ref().is_some_and(|flags| flags.0),
             dirty: flags.as_ref().is_some_and(|flags| flags.1),
-            raw_form_data_xml: flags.and_then(|flags| flags.2),
+            raw_form_data_xml: flags.as_ref().and_then(|flags| flags.2.as_deref().cloned()),
+            fld_data: flags.and_then(|flags| flags.3).map(|data| *data),
             formatting: run.formatting.clone(),
             direction_scopes: run.direction_scopes.clone(),
         }
@@ -2671,6 +2692,7 @@ impl OpenComplexField {
             fld_lock: self.fld_lock.then_some(true),
             dirty: self.dirty.then_some(true),
             raw_form_data_xml: self.raw_form_data_xml,
+            fld_data: self.fld_data,
             source_run_xml: None,
             source_run_digest: None,
             structured_code,
@@ -3073,6 +3095,7 @@ fn parse_rich_simple_field(
         fld_lock: (element.parse_boolean_attribute(Some("w"), "fldLock") == Some(true))
             .then_some(true),
         dirty: (element.parse_boolean_attribute(Some("w"), "dirty") == Some(true)).then_some(true),
+        fld_data: field_data(element),
         structured_result,
         field_tree,
     })
@@ -3591,6 +3614,22 @@ mod tests {
                 "{wrapper}"
             );
             assert_eq!(inner.direction_scopes, Vec::from_iter(scope), "{wrapper}");
+        }
+    }
+
+    #[test]
+    fn field_data_is_read_with_its_line_breaks() {
+        for (xml, data) in [
+            (r#"<w:fldChar xmlns:w="w" w:fldCharType="begin"/>"#, None),
+            (
+                "<w:fldChar xmlns:w=\"w\" w:fldCharType=\"begin\"><w:fldData>QUJD\nRA==\n</w:fldData></w:fldChar>",
+                Some("QUJD\nRA==\n"),
+            ),
+        ] {
+            let RunContent::FieldChar { fld_data, .. } = parse_field_char(&root(xml)) else {
+                panic!("{xml}")
+            };
+            assert_eq!(fld_data.as_deref().map(String::as_str), data);
         }
     }
 
