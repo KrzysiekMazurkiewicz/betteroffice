@@ -1863,12 +1863,6 @@ fn remove_row_at(
     Ok(())
 }
 
-fn rows_without_deletion(data: &TableData) -> Vec<usize> {
-    (0..data.rows.len())
-        .filter(|&row| matching_row_revision(data.rows[row].tr_pr.get(TR_DEL), None).is_none())
-        .collect()
-}
-
 pub(crate) fn table_removed_in_view<T: ReadTxn>(table: &MapRef, txn: &T, accept: bool) -> bool {
     let Ok(data) = read_table(table, txn) else {
         return false;
@@ -2753,8 +2747,8 @@ impl EditingDoc {
         receipt(locator, Some(&data), created, Vec::new(), new_para_ids)
     }
 
-    /// Marks `rows` deleted under one revision, leaving their content in place. Without rows
-    /// nothing changes and the receipt names no revision.
+    /// Marks `rows` deleted under one revision, leaving their content in place. Rows with a
+    /// pending deletion keep it; when all have one, the receipt names no revision.
     fn suggest_row_deletion(
         &self,
         ctx: &EditCtx,
@@ -2762,8 +2756,11 @@ impl EditingDoc {
         locator: TableLocator,
         table: &MapRef,
         mut data: TableData,
-        rows: Vec<usize>,
+        rows: Range<usize>,
     ) -> OpResult<TableReceipt> {
+        let marked =
+            |row: usize| matching_row_revision(data.rows[row].tr_pr.get(TR_DEL), None).is_some();
+        let rows: Vec<usize> = rows.filter(|&row| !marked(row)).collect();
         if rows.is_empty() {
             return receipt(locator, Some(&data), Vec::new(), Vec::new(), Vec::new());
         }
@@ -2791,7 +2788,7 @@ impl EditingDoc {
         let mut data = read_table(&table, &txn)?;
         let rect = checked_rect(&data, range)?;
         if ctx.is_suggesting() {
-            let rows = (rect.top..rect.bottom).collect();
+            let rows = rect.top..rect.bottom;
             return self.suggest_row_deletion(ctx, &mut txn, locator, &table, data, rows);
         }
         if rect.top == 0 && rect.bottom == data.rows.len() {
@@ -2916,7 +2913,7 @@ impl EditingDoc {
             read => read?,
         };
         if ctx.is_suggesting() {
-            let rows = rows_without_deletion(&data);
+            let rows = 0..data.rows.len();
             return self.suggest_row_deletion(ctx, &mut txn, locator.clone(), &table, data, rows);
         }
         delete_table_in_txn(&mut txn, locator, &parent_story, table_story_index, &data)
@@ -4439,6 +4436,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn suggested_row_deletion_leaves_an_earlier_row_deletion_apart() {
+        let doc = seed_table();
+        let bob = EditCtx::local("Bob", "2026-01-02T00:00:00Z").suggesting();
+        let second = TableRange::cell(cell(1, 0));
+        let author = |row: usize| table_value(&doc).2[row]["trPr"][TR_DEL]["author"].clone();
+        doc.delete_row(&bob, &second).unwrap();
+        let both = TableRange::new(cell(0, 0), cell(1, 0));
+        let deletion = doc.delete_row(&suggesting(), &both).unwrap();
+        assert_eq!((author(0), author(1)), ("Ada".into(), "Bob".into()));
+        let again = doc.delete_row(&suggesting(), &second).unwrap();
+        assert!(again.revision_ids.is_empty());
+        let target = crate::ChangeTarget::Revision(deletion.revision_ids[0].clone());
+        doc.reject_change(&direct(), &target).unwrap();
+        assert_eq!(
+            (author(0), author(1)),
+            (serde_json::Value::Null, "Bob".into())
+        );
     }
 
     #[test]
