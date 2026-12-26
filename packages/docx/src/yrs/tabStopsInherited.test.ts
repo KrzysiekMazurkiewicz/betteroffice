@@ -27,7 +27,9 @@ const style = (id: string, basedOn: string, ...stops: TabStop[]) =>
 const STYLES = `<w:styles xmlns:w="${W}"><w:docDefaults><w:pPrDefault><w:pPr>${tabsXml(tab(5000))}</w:pPr></w:pPrDefault></w:docDefaults>` +
   '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>' +
   style('Entry', 'Normal', tab(600), PAGE) +
-  style('Child', 'Entry', tab(600, 'clear'), tab(1000)) + '</w:styles>';
+  style('Child', 'Entry', tab(600, 'clear'), tab(1000)) +
+  `<w:style w:type="paragraph" w:styleId="Lead"><w:name w:val="Lead"/><w:pPr>${tabsXml(tab(1500))}<w:spacing w:before="240"/><w:jc w:val="center"/></w:pPr>` +
+  '<w:rPr><w:b/><w:sz w:val="40"/></w:rPr></w:style></w:styles>';
 
 function fixture(ppr: string): Uint8Array {
   return buildDocxFromParts(new Map([
@@ -157,6 +159,29 @@ it.each([['with stops', tabsXml(tab(2000)), [tab(600), tab(2000), tab(5000), PAG
     expect(shown(session)).toEqual([...effective]);
     expect(shown((await open(await save(session))).session)).toEqual([...effective]);
   });
+
+const ENTRY = '<w:pStyle w:val="Entry"/>';
+const LEAD = '<w:pStyle w:val="Lead"/>';
+it.each([
+  ['with its own stops', LEAD, ENTRY + tabsXml(tab(2000))],
+  ['when neither has own stops', LEAD, ENTRY],
+  ['when only the rejected formatting has own stops', LEAD + tabsXml(tab(3000)), ENTRY],
+  ['when the earlier paragraph had no style', LEAD, tabsXml(tab(2000))],
+  ['with direct formatting beside the style', ENTRY + '<w:jc w:val="right"/>', LEAD + tabsXml(tab(400)) + '<w:spacing w:before="60"/>'],
+])('rejecting a change of the style brings back the earlier style %s', async (_name, current, earlier) => {
+  const change = `<w:pPrChange w:id="7" w:author="Ann"><w:pPr>${earlier}</w:pPr></w:pPrChange>`;
+  const { session, document } = await open(fixture(current + change));
+  const before = await open(fixture(earlier));
+  session.rejectChange(all(session));
+  expect(shown(session)).toEqual(shown(before.session));
+  expect(session.yrsBlocksForStory('body')).toEqual(before.session.yrsBlocksForStory('body'));
+  expect(textAfterTab(session, document)).toBe(textAfterTab(before.session, before.document));
+  const saved = await save(session);
+  const xml = new TextDecoder().decode(unzipContainer(saved)['word/document.xml']);
+  expect(xml.match(/<w:pPr>.*?<\/w:pPr>/s)![0]).toBe(`<w:pPr>${earlier}</w:pPr>`);
+  expect(xml).not.toContain('<w:rPr>');
+  expect((await open(saved)).session.yrsBlocksForStory('body')).toEqual(before.session.yrsBlocksForStory('body'));
+});
 
 it('a removed stop of a parent style stays removed', async () => {
   const { session } = await open(fixture('<w:pStyle w:val="Child"/>'));
