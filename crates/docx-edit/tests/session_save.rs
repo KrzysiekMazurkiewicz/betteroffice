@@ -244,13 +244,12 @@ fn refuses_to_drop_what_unusual_xml_in_an_edited_paragraph_holds() {
     let whole = Unsupported::WholePart {
         part: "word/document.xml".to_owned(),
     };
+    let ins = r#"<w:ins w:id="7" w:author="A" w:date="2025-01-01T00:00:00Z"><w:r><w:t>new</w:t></w:r></w:ins>"#;
     for content in [
-        "<!-- note --><w:r><w:t>Spot</w:t></w:r>",
-        "<?note text?><w:r><w:t>Spot</w:t></w:r>",
-        "<w:r><w:t>Sp<!-- note -->ot</w:t></w:r>",
-        "<w:r><w:t>Spot</w:t></w:r><w:r><w:t><![CDATA[data]]></w:t></w:r>",
-        r#"<w:r><w:t>Spot</w:t><x:mark xmlns:x="urn:x">data</x:mark></w:r>"#,
-        r#"<w:r><w:rPr><x:mark xmlns:x="urn:x"/></w:rPr><w:t>Spot</w:t></w:r>"#,
+        &format!("<!-- note --><w:r><w:t>Spot</w:t></w:r>{ins}"),
+        &format!("<?note text?><w:r><w:t>Spot</w:t></w:r>{ins}"),
+        &format!("<w:r><w:t>Sp<!-- note -->ot</w:t></w:r>{ins}"),
+        &format!(r#"<w:r><w:t>Spot</w:t><x:mark xmlns:x="urn:x">data</x:mark></w:r>{ins}"#),
         r#"<w:r kind="a"><w:rPr><w:fitText w:val="900" w:id="1"/></w:rPr><w:t>Spot</w:t></w:r>"#,
     ] {
         let holder = format!(r#"<w:p w14:paraId="1A000002">{content}</w:p>"#);
@@ -294,6 +293,58 @@ fn refuses_to_drop_what_unusual_xml_in_an_edited_paragraph_holds() {
             xml.contains(written) && xml.contains(alpha) && xml.contains(UNTOUCHED),
             "{xml}"
         );
+    }
+}
+
+#[test]
+fn an_edit_keeps_what_unusual_xml_in_its_paragraph_holds() {
+    for (content, typed, cut) in [
+        (
+            "<!-- note --><w:r><w:t>Spot</w:t></w:r><?note text?>",
+            "<!-- note --><w:r><w:t>SQpot</w:t></w:r><?note text?>",
+            "<!-- note --><w:r><w:t>St</w:t></w:r><?note text?>",
+        ),
+        (
+            "<w:r><w:t>Sp<!-- note -->ot</w:t></w:r>",
+            "<w:r><w:t>SQp<!-- note -->ot</w:t></w:r>",
+            "<w:r><w:t>S<!-- note -->t</w:t></w:r>",
+        ),
+        (
+            "<w:r><w:t><!-- note -->S</w:t></w:r><w:r><!-- a --><w:t>po</w:t></w:r><w:r><w:t>t</w:t></w:r>",
+            "<w:r><w:t><!-- note -->SQ</w:t></w:r><w:r><!-- a --><w:t>po</w:t></w:r><w:r><w:t>t</w:t></w:r>",
+            "<w:r><w:t><!-- note -->S</w:t></w:r><w:r><!-- a --><w:t></w:t></w:r><w:r><w:t>t</w:t></w:r>",
+        ),
+        (
+            "<w:r><w:t>S</w:t></w:r><w:r><w:t><![CDATA[p & o]]></w:t></w:r>",
+            "<w:r><w:t>SQ</w:t></w:r><w:r><w:t>p &amp; o</w:t></w:r>",
+            r#"<w:r><w:t>S</w:t></w:r><w:r><w:t>&amp; o</w:t></w:r>"#,
+        ),
+        (
+            r#"<w:r><w:t>Sp</w:t></w:r><x:mark xmlns:x="urn:x">data</x:mark><w:r><w:t>ot</w:t></w:r>"#,
+            r#"<w:r><w:t>SQp</w:t></w:r><x:mark xmlns:x="urn:x">data</x:mark><w:r><w:t>ot</w:t></w:r>"#,
+            r#"<w:r><w:t>S</w:t></w:r><x:mark xmlns:x="urn:x">data</x:mark><w:r><w:t>t</w:t></w:r>"#,
+        ),
+        (
+            r#"<w:r><w:rPr><x:mark xmlns:x="urn:x"/></w:rPr><w:t>Spot</w:t><x:mark xmlns:x="urn:x"/></w:r>"#,
+            r#"<w:r><w:rPr><x:mark xmlns:x="urn:x"/></w:rPr><w:t>SQpot</w:t><x:mark xmlns:x="urn:x"/></w:r>"#,
+            r#"<w:r><w:rPr><x:mark xmlns:x="urn:x"/></w:rPr><w:t>St</w:t><x:mark xmlns:x="urn:x"/></w:r>"#,
+        ),
+    ] {
+        let source = package(&format!(
+            r#"<w:p w14:paraId="1A000002">{content}</w:p>{UNTOUCHED}"#
+        ));
+        let session = open(&source);
+        session
+            .insert_text("body", "1A000002", 1, "Q", None, None)
+            .unwrap();
+        let expected = document_xml(&source).replace(content, typed);
+        assert_eq!(document_xml(&save(&session).bytes), expected);
+        let session = open(&source);
+        session
+            .delete_range("body", "1A000002", 1, "1A000002", 3, None, None)
+            .unwrap();
+        let expected = document_xml(&source).replace(content, cut);
+        assert_eq!(document_xml(&save(&session).bytes), expected);
     }
 }
 

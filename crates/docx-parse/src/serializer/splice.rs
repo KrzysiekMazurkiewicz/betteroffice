@@ -945,6 +945,20 @@ pub(crate) fn dropped_structure(source: &str, written: &str) -> Vec<&'static str
         .collect()
 }
 
+/// `#comment` and `#processing-instruction`, each if the root element of `written` holds fewer of
+/// them than that of `source`.
+pub(crate) fn dropped_asides(source: &str, written: &str) -> Vec<String> {
+    let count = |xml: &str, marker: &str| {
+        let root = root_tag(xml).map_or(0, |root| root.range.start);
+        xml[root..].matches(marker).count()
+    };
+    [("<!--", "#comment"), ("<?", "#processing-instruction")]
+        .into_iter()
+        .filter(|(marker, _)| count(written, marker) < count(source, marker))
+        .map(|(_, name)| name.to_owned())
+        .collect()
+}
+
 /// The [`dropped_structure`] of a save that changes only run formatting, or the field character
 /// that fields written in front of it have passed.
 pub(crate) fn dropped_by_formatting(source: &str, written: &str) -> Vec<&'static str> {
@@ -3118,14 +3132,15 @@ pub(super) fn bind_cells(
     wanted.next().is_none().then_some(())
 }
 
-/// Whether a splice of `part` copies every unusual spot or writes its paragraph from the model.
+/// Whether a splice of `part` leaves every unusual spot in place or writes its paragraph from the
+/// model.
 fn keeps_unusual_spots(
     spots: &UnusualSpots,
     part: &S13SplicedPart,
     patched: &BTreeMap<u32, String>,
 ) -> bool {
     let anchors = part.inserted.iter().map(|anchor| anchor.ordinal());
-    !patched.keys().any(|ordinal| spots.holds(*ordinal))
+    !patched.keys().any(|ordinal| spots.needs_model(*ordinal))
         && spots.admits(
             anchors.chain(part.removed.iter().copied()),
             !part.table_patches.is_empty(),

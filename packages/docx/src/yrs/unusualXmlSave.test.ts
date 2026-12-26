@@ -146,6 +146,53 @@ describe('saving a body with XML the model cannot hold', () => {
     });
   }
 
+  for (const [kind, before, after] of [
+    ['a comment', '<w:p><w:r><w:t>One</w:t></w:r><!-- note --><w:r><w:t>Two</w:t></w:r></w:p>'],
+    ['a comment inside a text', '<w:p><w:r><w:t>One<!-- note -->Two</w:t></w:r></w:p>'],
+    ['a processing instruction', '<w:p><w:r><w:t>One</w:t></w:r><?note text?><w:r><w:t>Two</w:t></w:r></w:p>'],
+    ['a foreign element', '<w:p><w:r><w:t>One</w:t></w:r><x:mark x:n="1">data</x:mark><w:r><w:t>Two</w:t></w:r></w:p>'],
+    ['a foreign element in a run', '<w:p><w:r><w:t>One</w:t><x:mark x:n="1">data</x:mark></w:r><w:r><w:t>Two</w:t></w:r></w:p>'],
+    [
+      'a CDATA section',
+      '<w:p><w:r><w:t>One</w:t></w:r><w:r><w:t><![CDATA[A & B]]></w:t></w:r><w:r><w:t>Two</w:t></w:r></w:p>',
+      '<w:p><w:r><w:t>One</w:t></w:r><w:r><w:t>A &amp; B</w:t></w:r><w:r><w:t>Two</w:t></w:r></w:p>',
+    ],
+  ] as Array<[string, string, string?]>) {
+    it(`keeps ${kind} where it is when its own paragraph is typed in`, async () => {
+      const source = docx(`${FIRST}${before}${FRAGILE}`);
+      const session = await open(source);
+      const read = kind.includes('CDATA') ? 'OneA & BTwo' : 'OneTwo';
+      expect(session.paragraphs('body')[1]!.text).toBe(read);
+      type(session, 'One');
+      const { bytes, xml } = await save(session);
+      expect(xml).toBe(part(docx(`${FIRST}${(after ?? before).replace('One', 'OQne')}${FRAGILE}`)));
+      expect((await open(bytes)).paragraphs('body')[1]!.text).toBe(read.replace('One', 'OQne'));
+    });
+  }
+
+  it('keeps the text of a CDATA section with a tag in it', async () => {
+    const session = await open(
+      docx(`${FIRST}<w:p><w:r><w:t><![CDATA[a <b> c]]></w:t></w:r></w:p>`)
+    );
+    type(session, 'First');
+    expect((await save(session)).xml).toContain('<w:t>a &lt;b&gt; c</w:t>');
+  });
+
+  it('reports a comment and a processing instruction it cannot keep', async () => {
+    const source = docx(`${paragraph('Gone').replace('</w:p>', '<!-- note --><?note text?></w:p>')}${LAST}`);
+    const session = await open(source);
+    type(session, 'Gone');
+    expect((await saveYrsDocx(session)).structureDropped).toBeUndefined();
+    const { story, paraId } = find(session, 'GQone');
+    session.mergeParagraphs(story, paraId);
+    const saved = await saveYrsDocx(session, { updateModifiedDate: false });
+    const lost = ['<!-- note -->', '<?note text?>'].filter((spot) => !part(saved.bytes).includes(spot));
+    expect(saved.structureDropped ?? []).toEqual(
+      lost.length ? [{ part: DOCUMENT, dropped: ['#comment', '#processing-instruction'], paragraphs: [] }] : []
+    );
+    expect(lost).toHaveLength(2);
+  });
+
   it('keeps it when a paragraph elsewhere is split or deleted', async () => {
     const rest = `${LAST}<!-- note -->${HOLDERS.map(([, holder]) => holder).join('')}${FRAGILE}`;
     const source = docx(`${FIRST}${paragraph('Second')}${rest}`);
