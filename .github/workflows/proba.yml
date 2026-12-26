@@ -1,0 +1,43 @@
+name: Probe
+on:
+  pull_request:
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_NET_RETRY: "10"
+  MBX_TARGET_VIEWS: "0"
+concurrency:
+  group: table-tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  probe:
+    name: Probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.3"
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy, rustfmt
+      - uses: ./.github/actions/wasm-toolchain
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack@0.15.0
+      - run: bun install --frozen-lockfile
+      - run: bun run --filter '@betteroffice/fonts-latin' --filter '@betteroffice/fonts-intl' --filter '@betteroffice/fonts-cjk' build && bun run build:fonts
+      - name: Run
+        shell: bash {0}
+        run: bash .github/proba.sh 2>&1 | tee proba.log; r=${PIPESTATUS[0]}; echo "PROBE EXIT $r"; exit $r
