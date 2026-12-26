@@ -613,6 +613,7 @@ fn serialize_run_content(
             char_type,
             fld_lock,
             dirty,
+            fld_data,
             ..
         } => {
             writer
@@ -623,6 +624,13 @@ fn serialize_run_content(
             }
             if *dirty == Some(true) {
                 writer.attribute("w:dirty", "true");
+            }
+            if let Some(data) = fld_data {
+                writer
+                    .start_element("w:fldData")
+                    .attribute("xml:space", "preserve")
+                    .text(data)
+                    .end_element();
             }
             writer.end_element();
         }

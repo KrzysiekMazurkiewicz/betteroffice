@@ -1007,6 +1007,7 @@ fn parse_simple_field_composed(
         fld_lock: (element.parse_boolean_attribute(Some("w"), "fldLock") == Some(true))
             .then_some(true),
         dirty: (element.parse_boolean_attribute(Some("w"), "dirty") == Some(true)).then_some(true),
+        fld_data: crate::inline::field_data(element),
         structured_result,
         field_tree,
     })
