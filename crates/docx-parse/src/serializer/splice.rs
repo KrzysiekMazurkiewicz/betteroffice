@@ -2567,17 +2567,15 @@ impl RowSpan {
     }
 }
 
-/// The starts of the source rows covered whole by merges that were deleted, the last ones of a
-/// merge. `None` unless each other one still follows the row it follows in the source, so that
-/// its source XML can stay: it goes with that row, and no row comes between them.
-fn deleted_covered_rows(
+/// `None` unless each row covered whole by merges still follows the row it follows in the source,
+/// so that its source XML can stay: it goes with that row, and no row comes between them.
+fn covered_rows_stay(
     source_rows: &[RowSpan],
     target_rows: &[RowSpan],
     entries: &[Option<usize>],
     recorded: &RecordedParagraphs,
     removed: &BTreeSet<u32>,
-) -> Option<BTreeSet<usize>> {
-    let mut deleted = BTreeSet::new();
+) -> Option<()> {
     let covered = |row: &RowSpan| row.covered(recorded, removed);
     let placeholder = |row: &RowSpan| row.placeholder(entries);
     let tables: BTreeSet<usize> = (source_rows.iter().filter(|row| covered(row)))
@@ -2608,19 +2606,17 @@ fn deleted_covered_rows(
                 continue;
             }
             let (kept, actual) = written.next()?;
-            let (stay, gone) = rows.split_at_checked(kept.len())?;
             if actual != ordinals
-                || !(kept.iter().map(|row| row.cells)).eq(stay.iter().map(|row| row.cells))
+                || !(kept.iter().map(|row| row.cells)).eq(rows.iter().map(|row| row.cells))
             {
                 return None;
             }
-            deleted.extend(gone.iter().map(|row| row.span.start));
         }
         if written.next().is_some() {
             return None;
         }
     }
-    Some(deleted)
+    Some(())
 }
 
 #[derive(Default)]
@@ -2659,8 +2655,7 @@ fn row_edits<'a>(
         return Some(edits);
     }
     let entries = recorded_entries(serialized, recorded)?;
-    let deleted_covered =
-        deleted_covered_rows(&source_rows, &target_rows, &entries, recorded, removed)?;
+    covered_rows_stay(&source_rows, &target_rows, &entries, recorded, removed)?;
     let covered_below = |at: usize| {
         let table = source_rows[at].table;
         source_rows[at + 1..]
@@ -2768,31 +2763,17 @@ fn row_edits<'a>(
             .removed
             .extend(row.paragraphs.iter().map(|at| *at as u32));
         for row in std::iter::once(row).chain(covered_below(at)) {
-            cut_row(source, row, &mut edits)?;
-        }
-    }
-    for row in &source_rows {
-        if deleted_covered.contains(&row.span.start) {
-            if !pairs_within(&source[row.span.clone()])? {
-                return None;
+            let mut start = row.span.start;
+            for kept in row_bookmark_spans(source, &row.span)? {
+                if start < kept.start {
+                    edits.edits.push((start..kept.start, 2, ""));
+                }
+                start = kept.end;
             }
-            cut_row(source, row, &mut edits)?;
+            edits.edits.push((start..row.span.end, 2, ""));
         }
     }
     Some(edits)
-}
-
-/// Cuts `row` out of `source`, all but the bookmark boundaries it leaves in place.
-fn cut_row(source: &str, row: &RowSpan, edits: &mut RowEdits<'_>) -> Option<()> {
-    let mut start = row.span.start;
-    for kept in row_bookmark_spans(source, &row.span)? {
-        if start < kept.start {
-            edits.edits.push((start..kept.start, 2, ""));
-        }
-        start = kept.end;
-    }
-    edits.edits.push((start..row.span.end, 2, ""));
-    Some(())
 }
 
 /// The bookmark boundaries that are direct children of the row spanning `row` in `source`; a
@@ -6423,7 +6404,7 @@ mod tests {
     }
 
     #[test]
-    fn adding_a_placeholder_only_row_writes_the_whole_part_and_removing_one_does_not() {
+    fn adding_or_removing_placeholder_only_rows_writes_the_whole_part() {
         let source = single_column_merged_table_body();
         for insert in [true, false] {
             let edit = |content: &mut Vec<serde_json::Value>| {
@@ -6445,16 +6426,8 @@ mod tests {
                     "inserted": [S13SpliceAnchor::After(0)],
                 })),
             );
-            if insert {
-                assert_eq!(saved, saved_document(&source, edit, None));
-                assert_eq!(saved.matches("<w:tr>").count(), 3);
-            } else {
-                let (head, rest) = source.split_at(source.find("<w:tbl>").unwrap());
-                let covered = rest.rfind("<w:tr>").unwrap()..rest.find("</w:tbl>").unwrap();
-                let tail = rest.replace(&rest[covered], "");
-                assert!(saved.starts_with(head) && saved.ends_with(&tail), "{saved}");
-                assert_eq!(saved.matches("<w:p ").count(), 4);
-            }
+            assert_eq!(saved, saved_document(&source, edit, None));
+            assert_eq!(saved.matches("<w:tr>").count(), if insert { 3 } else { 1 });
         }
     }
 

@@ -129,8 +129,9 @@ fn covered_continuations(table: &Table) -> Vec<Vec<bool>> {
                         .all(|(start, span, _)| active.get(start) == Some(&(owner, *span)))
                         && first.structural_change == row.structural_change
                         && first.structural_deletion == row.structural_deletion
-                        && (row.cells.iter().zip(&first.cells))
-                            .all(|(cell, owner)| is_blank_cell(cell) && same_properties(cell, owner))
+                        && (row.cells.iter().zip(&first.cells)).all(|(cell, owner)| {
+                            is_blank_cell(cell) && same_properties(cell, owner)
+                        })
                 });
             if joined && !joins {
                 active.clear();

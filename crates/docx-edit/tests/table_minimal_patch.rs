@@ -1851,7 +1851,7 @@ fn row_edits_around_a_merge_over_whole_rows_are_row_splices() {
         ("above", json!([{"before": 0}]), json!([])),
         ("below", json!([{"after": 0}]), json!([])),
         ("delete merged", json!([]), json!([0])),
-        ("delete covered", json!([]), json!([])),
+        ("delete covered", json!([]), json!([1])),
         ("delete last", json!([]), json!([2])),
     ] {
         let (doc, _) = open(&xml);
@@ -1905,6 +1905,7 @@ fn deleting_from_a_covered_row_keeps_the_text_of_the_merge_above() {
             .map(|story| doc.paragraphs(story).unwrap()[0].text.clone())
             .collect();
         assert_eq!(live, texts, "{from}..{to}");
-        println!("NATIVE {from}..{to}: {:?}", doc.save_docx().map(|saved| saved.report));
+        // The native save refuses any deleted table row, and must not take this one for no edit.
+        assert!(doc.save_docx().is_err(), "{from}..{to}");
     }
 }
