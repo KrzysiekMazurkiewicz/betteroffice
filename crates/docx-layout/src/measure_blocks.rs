@@ -4443,14 +4443,22 @@ fn estimate_unknown_cells(
 
 /// The narrowest a nested text table gets with every word whole, or zero when that is unknown.
 fn nested_words_width(table: &TableBlock, content_width: f64, config: &MeasurementConfig) -> f64 {
+    let Some(content_widths) = table_content_widths(table, content_width, config) else {
+        return 0.0;
+    };
+    let mut grid = resolve_cell_grid(table);
+    grid.sort_by_key(|entry| (entry.col_span, entry.column_index));
     let mut columns = vec![0.0_f64; count_table_columns(table)];
-    for row in table_content_widths(table, content_width, config).unwrap_or_default() {
-        for (column, widths) in columns.iter_mut().zip(row) {
-            let Some(widths) = widths else {
-                return 0.0;
-            };
-            *column = column.max(widths.0);
-        }
+    for entry in grid {
+        let Some(widths) = content_widths[entry.row_index][entry.cell_index] else {
+            return 0.0;
+        };
+        crate::table_grid::add_span_constraint(
+            &mut columns,
+            entry.column_index,
+            entry.col_span,
+            widths.0,
+        );
     }
     columns.iter().sum()
 }
@@ -8520,6 +8528,51 @@ mod tests {
             assert_widths(&[columns.iter().sum()], &[500.0]);
             assert_single_lines(&inner);
             assert!(inner.total_width <= columns[0] - 14.4 + 0.01, "{columns:?}");
+        });
+    }
+
+    #[test]
+    fn the_words_of_a_nested_table_count_in_the_columns_their_cells_span() {
+        crate::with_private_measure_fonts(|| {
+            let config = autofit_repro_config();
+            let cell = |id: &str, span: u32, minimum: f64| {
+                json!({"id":id,"colSpan":span,"blocks":[],
+                    "minContentWidth":minimum,"maxContentWidth":minimum})
+            };
+            let nested = |rows: Value| {
+                json!({"kind":"table","id":"nested","tableLayout":"autofit","widthType":"dxa",
+                    "width":3000,"compatibilityMode":15,"columnWidths":[100,100],"rows":rows})
+            };
+            let words = |table: &Value| {
+                let table: TableBlock = serde_json::from_value(table.clone()).unwrap();
+                nested_words_width(&table, 600.0, &config)
+            };
+            let merged = nested(json!([
+                {"id":0,"cells":[cell("a", 2, 180.0)]},
+                {"id":1,"cells":[cell("b", 1, 10.0), cell("c", 1, 100.0)]}
+            ]));
+            assert_widths(&[words(&merged)], &[180.0]);
+            let indented = nested(json!([
+                {"id":0,"gridBefore":1,"cells":[cell("a", 1, 100.0)]},
+                {"id":1,"cells":[cell("b", 1, 60.0), cell("c", 1, 10.0)]}
+            ]));
+            assert_widths(&[words(&indented)], &[160.0]);
+
+            let mut percentage = merged.clone();
+            percentage["widthType"] = json!("pct");
+            percentage["width"] = json!(5000);
+            let percentage: TableBlock = serde_json::from_value(percentage).unwrap();
+            let minimum = unsized_table_minimum(&percentage, 600.0, &config).unwrap();
+            assert_widths(&[minimum], &[180.0]);
+
+            let outer = stated_table(
+                "autofit",
+                15,
+                6000.0,
+                &[(2250.0, merged), (3750.0, stated_text("neighbour"))],
+            );
+            let (columns, _) = measured_columns(&outer, 400.0);
+            assert_widths(&columns, &[214.4, 185.6]);
         });
     }
 
