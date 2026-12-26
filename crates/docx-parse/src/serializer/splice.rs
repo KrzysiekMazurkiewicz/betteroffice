@@ -945,6 +945,39 @@ pub(crate) fn dropped_structure(source: &str, written: &str) -> Vec<&'static str
         .collect()
 }
 
+/// What the root element of `written` holds fewer of than that of `source`: `#comment`,
+/// `#processing-instruction` and the names of foreign elements.
+pub(crate) fn dropped_unusual(source: &str, written: &str) -> Vec<String> {
+    let counts = |xml: &str| {
+        let root = root_tag(xml).map_or(0, |root| root.range.start);
+        let mut counts: BTreeMap<String, u32> = BTreeMap::new();
+        for markup in xml[root..].split('<').skip(1) {
+            let name = if markup.starts_with("!--") {
+                "#comment"
+            } else if markup.starts_with('?') {
+                "#processing-instruction"
+            } else if markup.starts_with("w:") || markup.starts_with(['/', '!']) {
+                continue;
+            } else {
+                let end = markup.find(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>'));
+                let name = &markup[..end.unwrap_or(markup.len())];
+                if !crate::inline::is_foreign_name(name) {
+                    continue;
+                }
+                name
+            };
+            *counts.entry(name.to_owned()).or_default() += 1;
+        }
+        counts
+    };
+    let (before, after) = (counts(source), counts(written));
+    before
+        .into_iter()
+        .filter(|(name, count)| after.get(name).is_none_or(|written| written < count))
+        .map(|(name, _)| name)
+        .collect()
+}
+
 /// The [`dropped_structure`] of a save that changes only run formatting, or the field character
 /// that fields written in front of it have passed.
 pub(crate) fn dropped_by_formatting(source: &str, written: &str) -> Vec<&'static str> {
@@ -3118,14 +3151,15 @@ pub(super) fn bind_cells(
     wanted.next().is_none().then_some(())
 }
 
-/// Whether a splice of `part` copies every unusual spot or writes its paragraph from the model.
+/// Whether a splice of `part` leaves every unusual spot in place or writes its paragraph from the
+/// model.
 fn keeps_unusual_spots(
     spots: &UnusualSpots,
     part: &S13SplicedPart,
     patched: &BTreeMap<u32, String>,
 ) -> bool {
     let anchors = part.inserted.iter().map(|anchor| anchor.ordinal());
-    !patched.keys().any(|ordinal| spots.holds(*ordinal))
+    !patched.keys().any(|ordinal| spots.needs_model(*ordinal))
         && spots.admits(
             anchors.chain(part.removed.iter().copied()),
             !part.table_patches.is_empty(),

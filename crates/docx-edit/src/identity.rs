@@ -4895,6 +4895,7 @@ impl EditingDoc {
                     .as_ref()
             };
             let holds_spot = |ordinal| spots().is_none_or(|spots| spots.holds(ordinal));
+            let needs_model = |ordinal| spots().is_none_or(|spots| spots.needs_model(ordinal));
             let mut patched_equal = Vec::new();
             let isolated = (!equal_output.contains_key(&index)
                 && !plan.assignments.iter().any(|a| a.0 == part.path()))
@@ -5046,7 +5047,7 @@ impl EditingDoc {
                         if same_stories && equal.is_none() && formatting_alone(was, now) {
                             spliced.format_only.push(ordinal);
                         }
-                        if equal.is_none() && holds_spot(ordinal) {
+                        if equal.is_none() && needs_model(ordinal) {
                             unavailable();
                             continue;
                         }
