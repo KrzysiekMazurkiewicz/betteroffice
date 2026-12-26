@@ -256,15 +256,114 @@ it('rejecting a change of the style in a table cell keeps the direct formatting'
   expect(blocks((await open(saved)).session)).toEqual(blocks(before));
 });
 
-it('rejecting a change of the style together with a change of the runs', async () => {
-  const change = '<w:rPrChange w:id="8" w:author="Ann"><w:rPr><w:b/></w:rPr></w:rPrChange>';
-  const { session } = await open(fixture(LEAD + tracked(ENTRY), run(`<w:b/><w:i/>${change}`) + run('')));
-  const before = (await open(fixture(ENTRY, run('<w:b/>') + run('')))).session;
-  session.rejectChange(all(session));
-  expect(blocks(session)).toEqual(blocks(before));
-  const saved = await save(session);
-  expect(blocks((await open(saved)).session)).toEqual(blocks(before));
+const PARAGRAPH = { revisionId: '7' };
+const RUNS = { revisionId: '8' };
+const changed = (now: string, before: string, text?: string) =>
+  run(`${now}<w:rPrChange w:id="8" w:author="Ann"><w:rPr>${before}</w:rPr></w:rPrChange>`, text);
+const reopen = async (session: YrsSession) => (await open(await save(session))).session;
+
+/** The page now and after saving, against a file that never held the changes. */
+async function expectSame(session: YrsSession, style: string, runs: string): Promise<void> {
+  const plain = (await open(fixture(style, runs))).session;
+  expect(blocks(session)).toEqual(blocks(plain));
+  expect(blocks(await reopen(session))).toEqual(blocks(plain));
+}
+
+describe.each([
+  ['bold', '<w:b/>'],
+  ['bold switched off', '<w:b w:val="0"/>'],
+  ['size', '<w:sz w:val="40"/>'],
+  ['colour', '<w:color w:val="C00000"/>'],
+  ['font', '<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/>'],
+  ['a character style', '<w:rStyle w:val="Loud"/>'],
+])('a change of the style and one of the runs: %s', (name, own) => {
+  describe.each([
+    ['added', own, ''],
+    ['removed', '', own],
+    ['kept', `${own}<w:u w:val="single"/>`, own],
+  ])('%s', (_kind, now, before) => {
+    it.each([['a plain style', LEAD, ENTRY], ['a bold style', ENTRY, LEAD]])('resolves in any order under %s', async (_style, current, earlier) => {
+      const load = async () => (await open(fixture(current + tracked(earlier), changed(now, before) + run('')))).session;
+      const [kept, undone] = [run(now) + run(''), run(before) + run('')];
+      const together = await load();
+      together.rejectChange(all(together));
+      await expectSame(together, earlier, undone);
+      for (const order of [[PARAGRAPH, RUNS], [RUNS, PARAGRAPH]]) {
+        const session = await load();
+        for (const change of order) session.rejectChange(change);
+        await expectSame(session, earlier, undone);
+        // A save leaves out a colour that the style gives as well.
+        if (name === 'colour' && current === LEAD) continue;
+        const saved = await load();
+        saved.rejectChange(order[0]!);
+        const again = await reopen(saved);
+        again.rejectChange(all(again));
+        await expectSame(again, earlier, undone);
+      }
+      for (const last of [false, true]) {
+        const style = await load();
+        const text = await load();
+        if (last) { style.acceptChange(RUNS); text.acceptChange(PARAGRAPH); }
+        style.rejectChange(PARAGRAPH);
+        text.rejectChange(RUNS);
+        if (!last) { style.acceptChange(RUNS); text.acceptChange(PARAGRAPH); }
+        await expectSame(style, earlier, kept);
+        await expectSame(text, current, undone);
+      }
+    });
+  });
 });
+
+it.each([['the style first', true], ['the runs first', false]])('rejects a change of a part of a run with %s', async (_name, first) => {
+  const { session } = await open(fixture(LEAD + tracked(ENTRY), changed('<w:b/>', '') + run('')));
+  const paraId = session.paragraphs('body')[0]!.paraId;
+  if (first) session.rejectChange(PARAGRAPH);
+  session.rejectChange({ story: 'body', start: { paraId, offset: 0 }, end: { paraId, offset: 2 } });
+  if (!first) session.rejectChange(PARAGRAPH);
+  session.acceptChange(RUNS);
+  await expectSame(session, ENTRY, run('', 'te') + run('<w:b/>', 'xt') + run(''));
+});
+
+it.each([
+  ['a link', (text: string) => `<w:hyperlink w:anchor="x">${text}</w:hyperlink>${run('')}`],
+  ['a field', (text: string) => `<w:fldSimple w:instr=" AUTHOR ">${text}</w:fldSimple>${run('')}`],
+])('rejects a change of the style and one of the runs in %s', async (name, wrap) => {
+  for (const order of [undefined, [PARAGRAPH, RUNS], [RUNS, PARAGRAPH]]) {
+    const { session } = await open(fixture(LEAD + tracked(ENTRY), wrap(changed('<w:b/>', ''))));
+    for (const change of order ?? [all(session)]) session.rejectChange(change);
+    if (name === 'a link') await expectSame(session, ENTRY, wrap(run('')));
+    // A save writes a field as it was read.
+    else expect(blocks(session)).toEqual(blocks((await open(fixture(ENTRY, wrap(run(''))))).session));
+  }
+});
+
+it('rejects a change of the style around an insertion whose runs changed too', async () => {
+  const inserted = `<w:ins w:id="9" w:author="Ann">${changed('<w:b/>', '', 'new')}</w:ins>`;
+  const load = async () => (await open(fixture(LEAD + tracked(ENTRY), run('<w:b/>') + inserted + run('')))).session;
+  const together = await load();
+  together.rejectChange(all(together));
+  await expectSame(together, ENTRY, run('<w:b/>') + run(''));
+  for (const order of [[PARAGRAPH, RUNS], [RUNS, PARAGRAPH]]) {
+    const session = await load();
+    session.acceptChange({ revisionId: '9' });
+    for (const change of order) session.rejectChange(change);
+    await expectSame(session, ENTRY, run('<w:b/>') + run('', 'new') + run(''));
+  }
+});
+
+it.each([['a plain style', LEAD, ENTRY], ['a bold style', ENTRY, LEAD]])(
+  'rejects a suggested change of the runs with a change of the style from the file under %s', async (_name, current, earlier) => {
+    const runs = run('<w:b/>') + run('');
+    for (const order of ['together', 'style first', 'runs first']) {
+      const { session } = await open(fixture(current + tracked(earlier), runs));
+      session.formatRange(all(session), { strike: true }, BY);
+      const own = session.listRevisions().map(({ revisionId }) => revisionId).filter(id => id !== '7');
+      if (order === 'style first') session.rejectChange(PARAGRAPH);
+      if (order === 'runs first') for (const revisionId of own) session.rejectChange({ revisionId });
+      session.rejectChange(all(session));
+      await expectSame(session, earlier, runs);
+    }
+  });
 
 it('rejecting a change from the file and a later suggestion brings back the first style', async () => {
   const runs = run('<w:b/>') + run('');
