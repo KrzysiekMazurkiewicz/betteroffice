@@ -360,6 +360,7 @@ fn patch_inner(
     context: &PatchContext,
     preview: Option<&mut Option<Preview>>,
 ) -> Result<String, Failure> {
+    let source = &*lower::cdata_as_text(source);
     let mut lowered = lower::lower(
         source,
         context,
