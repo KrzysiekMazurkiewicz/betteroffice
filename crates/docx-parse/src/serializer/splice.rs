@@ -203,6 +203,181 @@ fn content_start(paragraph: &str) -> Option<Range<usize>> {
     Some(next.range.start..next.range.start)
 }
 
+/// Whether a table, a control or a section's end may stand between the paragraph of `ordinal`,
+/// at `start`, and the written one before it.
+fn behind_block(
+    source: &str,
+    recorded: &RecordedParagraphs,
+    occurrences: &[ParagraphOccurrence],
+    ordinal: u32,
+    start: usize,
+) -> bool {
+    let last = (0..ordinal)
+        .rev()
+        .find(|at| recorded.written.contains_key(at))
+        .unwrap_or(0);
+    occurrences
+        .get(last as usize)
+        .and_then(|at| {
+            let last = paragraph_span(source, at)?;
+            Some((&source[last.clone()], source.get(last.end..start)?))
+        })
+        .is_none_or(|(last, between)| {
+            last.contains("<w:sectPr")
+                || ["</w:tbl>", "</w:sdt>", "<w:sectPr", "<w:altChunk"]
+                    .iter()
+                    .any(|tag| between.contains(tag))
+        })
+}
+
+/// Whether `output` holds at least the page and column breaks of `serialized`, the part as the
+/// model writes it.
+pub(crate) fn keeps_breaks(serialized: &str, output: &str) -> bool {
+    if !["\"page\"", "\"column\""]
+        .iter()
+        .any(|kind| serialized.contains(kind))
+    {
+        return true;
+    }
+    let count = |kinds: &[&str], kind: &str| kinds.iter().filter(|other| **other == kind).count();
+    break_kinds(serialized)
+        .zip(break_kinds(output))
+        .is_none_or(|(wanted, held)| {
+            ["page", "column"]
+                .iter()
+                .all(|kind| count(&held, kind) >= count(&wanted, kind))
+        })
+}
+
+/// The kind of every page and column break in `xml`, wherever it is.
+fn break_kinds(xml: &str) -> Option<Vec<&'static str>> {
+    let kind = |tag: &Tag<'_>| {
+        let value = unescaped(xml, attribute(tag, "w:type")?)?;
+        ["page", "column"].into_iter().find(|kind| *kind == value)
+    };
+    Some(
+        tags(xml)?
+            .iter()
+            .filter(|tag| tag.name == "w:br" && !tag.end)
+            .filter_map(kind)
+            .collect(),
+    )
+}
+
+/// The children of `paragraph` that hold page and column breaks alone, tracked or not, before
+/// its first other content.
+fn leading_break_children(paragraph: &str) -> Option<Vec<&str>> {
+    let tags = tags(paragraph)?;
+    let mut children = Vec::new();
+    let mut open: Vec<&str> = Vec::new();
+    let mut start = 0;
+    for tag in &tags {
+        if tag.end {
+            open.pop();
+        } else {
+            if open == ["w:p"] {
+                start = tag.range.start;
+            }
+            let properties = open.contains(&"w:rPr") || tag.name == "w:rPr";
+            let wrapper = matches!(tag.name, "w:r" | "w:ins" | "w:del");
+            let marker = tag.name == "w:lastRenderedPageBreak";
+            let paged =
+                tag.name == "w:br" && !break_kinds(&paragraph[tag.range.clone()])?.is_empty();
+            let ahead = open.is_empty() || tag.name == "w:pPr" || open.contains(&"w:pPr");
+            if !(ahead || properties || wrapper || marker || paged) {
+                break;
+            }
+            if !tag.empty {
+                open.push(tag.name);
+                continue;
+            }
+        }
+        if open == ["w:p"] {
+            let child = &paragraph[start..tag.range.end];
+            if !break_kinds(child)?.is_empty() {
+                children.push(child);
+            } else if !child.starts_with("<w:pPr") {
+                break;
+            }
+        }
+    }
+    Some(children)
+}
+
+/// The part's source with the breaks a rewritten paragraph no longer holds, and the model moved
+/// to the start of the unchanged paragraph behind it, inserted there.
+fn with_handed_breaks(
+    source: &str,
+    recorded: &RecordedParagraphs,
+    part: &S13SplicedPart,
+    patched: &BTreeMap<u32, String>,
+) -> Option<String> {
+    let occurrences = paragraph_occurrences(source)?;
+    let original = |ordinal: u32| {
+        let occurrence = occurrences
+            .get(ordinal as usize)
+            .filter(|occurrence| occurrence.ordinal == ordinal)?;
+        paragraph_span(source, occurrence)
+    };
+    let take = |held: &mut Vec<&'static str>, xml: &str| {
+        for kind in break_kinds(xml)? {
+            if let Some(at) = held.iter().position(|held| *held == kind) {
+                held.remove(at);
+            }
+        }
+        Some(())
+    };
+    let mut fresh = recorded.inserted.iter();
+    let mut held: Vec<&str> = Vec::new();
+    let mut insertions = Vec::new();
+    for ordinal in &recorded.order {
+        let Some(ordinal) = ordinal else {
+            take(&mut held, fresh.next()?)?;
+            continue;
+        };
+        let xml = recorded.written.get(ordinal)?;
+        let span = original(*ordinal)?;
+        let paragraph = &source[span.clone()];
+        if part.changed.contains(ordinal) {
+            held.extend(break_kinds(paragraph)?);
+            take(&mut held, patched.get(ordinal).unwrap_or(xml))?;
+            continue;
+        }
+        let mut held = std::mem::take(&mut held);
+        if held.is_empty() {
+            continue;
+        }
+        let own = leading_break_children(paragraph)?;
+        let moved = leading_break_children(xml)?;
+        let gained = moved[..moved.len().saturating_sub(own.len())].concat();
+        let count = held.len();
+        take(&mut held, &gained)?;
+        let kinds = break_kinds(&gained)?.len();
+        if kinds == 0
+            || count - held.len() != kinds
+            || behind_block(source, recorded, &occurrences, *ordinal, span.start)
+        {
+            continue;
+        }
+        let at = content_start(paragraph)?;
+        let content = if at.is_empty() {
+            gained
+        } else {
+            format!(">{gained}</w:p>")
+        };
+        insertions.push((span.start + at.start..span.start + at.end, content));
+    }
+    if insertions.is_empty() {
+        return None;
+    }
+    insertions.sort_by_key(|(at, _)| at.start);
+    let mut output = source.to_owned();
+    for (at, content) in insertions.into_iter().rev() {
+        output.replace_range(at, &content);
+    }
+    Some(output)
+}
+
 /// The part's source with each page or column break the model moved to the start of an
 /// unchanged paragraph inserted there as its own run, and whether break counts then decide
 /// which unchanged paragraphs keep their source bytes. Nothing else of such a paragraph
@@ -217,7 +392,10 @@ fn source_with_gained_breaks<'s>(
     part: &S13SplicedPart,
     patched: &BTreeMap<u32, String>,
 ) -> Option<(Cow<'s, str>, bool)> {
-    let off = Some((Cow::Borrowed(source), false));
+    let off = || {
+        let handed = with_handed_breaks(source, recorded, part, patched);
+        Some((handed.map_or(Cow::Borrowed(source), Cow::Owned), false))
+    };
     let inserted = placed(recorded, &part.inserted)?;
     if !breaks_on_own_runs(source)?
         || recorded
@@ -230,7 +408,7 @@ fn source_with_gained_breaks<'s>(
             .collect::<Option<Vec<_>>>()?
             .contains(&false)
     {
-        return off;
+        return off();
     }
     let breaks = |xml: &str| marks(xml).map(|marks| (marks.page_breaks, marks.column_breaks));
     let changed: BTreeSet<u32> = part.changed.iter().copied().collect();
@@ -261,16 +439,16 @@ fn source_with_gained_breaks<'s>(
             continue;
         }
         if edited || kept != (0, 0) {
-            return off;
+            return off();
         }
         let Some(kinds) = leading_breaks(xml) else {
-            return off;
+            return off();
         };
         let Some(at) = content_start(paragraph) else {
-            return off;
+            return off();
         };
         if kinds.len() != projected.0 + projected.1 {
-            return off;
+            return off();
         }
         let plain = ["<w:r", "</w:p>"]
             .iter()
@@ -281,20 +459,8 @@ fn source_with_gained_breaks<'s>(
                 .is_none_or(|head| !head.contains("<w:lastRenderedPageBreak"));
         // A break in front of a table, a control or a section's end belongs there: behind one of
         // those only the forms always written take a break.
-        let last = (0..ordinal)
-            .rev()
-            .find(|at| recorded.written.contains_key(at))
-            .unwrap_or(0);
-        let behind = occurrences
-            .get(last as usize)
-            .and_then(|at| source.get(paragraph_span(source, at)?.start..span.start))
-            .is_none_or(|before| {
-                ["</w:tbl>", "</w:sdt>", "<w:sectPr", "<w:altChunk"]
-                    .iter()
-                    .any(|tag| before.contains(tag))
-            });
-        if !plain && behind {
-            return off;
+        if !plain && behind_block(source, recorded, &occurrences, ordinal, span.start) {
+            return off();
         }
         let runs: String = kinds
             .iter()
@@ -1632,6 +1798,23 @@ fn keeps_ranges(source: &str, written: &str) -> Option<bool> {
         Some((ranges.unpaired, ranges.all))
     }
     Some(unwrapped(source)? && unwrapped(written)? && crossing(source)? == crossing(written)?)
+}
+
+/// Whether `written`, a paragraph split into it and the `pieces` around it, keeps the ranges of
+/// `source` as [`keeps_ranges`] has it, though a range may now start in one piece and end in another.
+fn split_keeps_ranges<'x>(
+    source: &str,
+    written: &'x str,
+    pieces: impl Iterator<Item = (S13SpliceAnchor, &'x str)>,
+) -> Option<bool> {
+    let (before, after): (Vec<_>, Vec<_>) =
+        pieces.partition(|(anchor, _)| matches!(anchor, S13SpliceAnchor::Before(_)));
+    let texts = |pieces: Vec<(S13SpliceAnchor, &'x str)>| pieces.into_iter().map(|(_, xml)| xml);
+    let whole: String = texts(before)
+        .chain(std::iter::once(written))
+        .chain(texts(after))
+        .collect();
+    keeps_ranges(source, &whole)
 }
 
 fn without_field_characters(xml: &str, local_only: bool) -> Option<String> {
@@ -3286,6 +3469,7 @@ fn splice_story_part_inner(
             || (!removed.contains(ordinal)
                 && layout.parents.get(ordinal) == Some(&BLOCK_CONTROL_CONTENT))
     };
+    let mut split = BTreeSet::new();
     for ordinal in replaced.iter().chain(&removed) {
         let paragraph = &source[spans[ordinal].clone()];
         let admitted = match written.get(ordinal) {
@@ -3312,8 +3496,18 @@ fn splice_story_part_inner(
                     )?
                 } else if legacy {
                     keeps_local_field_ranges(paragraph, xml)?
+                } else if keeps_ranges(paragraph, xml)? {
+                    true
                 } else {
-                    keeps_ranges(paragraph, xml)?
+                    let pieces = inserted
+                        .iter()
+                        .enumerate()
+                        .filter(|(at, (anchor, _))| {
+                            anchor.ordinal() == *ordinal && !rows.inserted.contains(at)
+                        })
+                        .map(|(_, piece)| *piece);
+                    split.insert(*ordinal);
+                    split_keeps_ranges(paragraph, xml, pieces)?
                 }
             }
             None if recorded.moved_field_ends.contains(ordinal) => {
@@ -3334,7 +3528,7 @@ fn splice_story_part_inner(
                 .edges
                 .get(&anchor.ordinal())
                 .is_some_and(|edges| edges.admit(*anchor))
-            || !simple(xml)?
+            || !(split.contains(&anchor.ordinal()) || simple(xml)?)
         {
             return None;
         }
@@ -6415,6 +6609,38 @@ mod tests {
             ),
             Some(body(&format!("{split}{new}\n\n  {last}")))
         );
+    }
+
+    #[test]
+    fn a_split_paragraph_may_hold_a_range_across_its_pieces() {
+        let start = "<w:bookmarkStart w:id=\"1\" w:name=\"_Toc1\"/>";
+        let end = "<w:bookmarkEnd w:id=\"1\"/>";
+        let run = |text: &str| format!("<w:r><w:t>{text}</w:t></w:r>");
+        let heading = format!("<w:p>{start}{}{end}</w:p>", run("First heading"));
+        let kept = format!("<w:p w:rsidR=\"00AB12CD\">{}</w:p>", run("kept"));
+        let written_kept = format!("<w:p>{}</w:p>", run("kept"));
+        let source = body(&format!("{heading}{kept}"));
+        let split = |first: &str, second: &str| {
+            splice_written(
+                &source,
+                &[(Some(0), first), (None, second), (Some(1), &written_kept)],
+                Edit {
+                    changed: &[0],
+                    inserted: &[S13SpliceAnchor::After(0)],
+                    ..Edit::default()
+                },
+                &[],
+                ("", ""),
+            )
+        };
+        let first = format!("<w:p>{start}{}</w:p>", run("First"));
+        let second = format!("<w:p>{}{end}</w:p>", run(" heading"));
+        assert_eq!(
+            split(&first, &second),
+            Some(body(&format!("{first}{second}{kept}")))
+        );
+        let lost = format!("<w:p>{}</w:p>", run(" heading"));
+        assert_eq!(split(&first, &lost), None);
     }
 
     #[test]
