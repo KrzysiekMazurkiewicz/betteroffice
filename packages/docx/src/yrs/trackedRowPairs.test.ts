@@ -9,7 +9,7 @@ const DEPTH = 2;
 type Row = { label: string; ins?: string; del?: string };
 const rules = {
   insert: { label: '', ins: 'Alice' },
-  suggestDeletion: (row: Row, author: string) => ({ ...row, del: author }),
+  suggestDeletion: (row: Row, author: string) => row.del ? row : { ...row, del: author },
   acceptIns: ({ label, del }: Row) => [{ label, del }],
   rejectIns: () => [],
   acceptDel: () => [],
@@ -35,7 +35,7 @@ function* sequences(rows: Row[], path: Step[] = [], undo: Row[][] = [], redo: Ro
   if (!path.some(s => s.op === 'insert')) edits.push({ op: 'insert', rows: [rows[0]!, rules.insert, ...rows.slice(1)] });
   const middle = rows.slice(1, -1)[0];
   if (middle) {
-    const replace = (op: Op, ...next: Row[]) => edits.push({ op, rows: [rows[0]!, ...next, ...rows.slice(2)] });
+    const replace = (op: Op, ...next: Row[]) => edits.push({ op, rows: next[0] === middle ? rows : [rows[0]!, ...next, ...rows.slice(2)] });
     replace('deleteAlice', rules.suggestDeletion(middle, 'Alice'));
     replace('deleteCarol', rules.suggestDeletion(middle, 'Carol'));
     if (middle.ins) for (const op of ['acceptIns', 'rejectIns'] as const) replace(op, ...rules[op](middle));
@@ -44,7 +44,9 @@ function* sequences(rows: Row[], path: Step[] = [], undo: Row[][] = [], redo: Ro
   for (const op of ['acceptAll', 'rejectAll'] as const) {
     if (rows.some(marked)) edits.push({ op, rows: rows.flatMap(rules[op]) });
   }
-  for (const edit of edits) yield* sequences(edit.rows, [...path, edit], [...undo, rows]);
+  for (const edit of edits) {
+    yield* edit.rows === rows ? sequences(rows, [...path, edit], undo, redo) : sequences(edit.rows, [...path, edit], [...undo, rows]);
+  }
   const back = undo.at(-1), forward = redo.at(-1);
   if (back) yield* sequences(back, [...path, { op: 'undo', rows: back }], undo.slice(0, -1), [...redo, rows]);
   if (forward) yield* sequences(forward, [...path, { op: 'redo', rows: forward }], [...undo, rows], redo.slice(0, -1));

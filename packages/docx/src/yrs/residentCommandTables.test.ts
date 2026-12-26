@@ -680,7 +680,7 @@ test('suggesting_the_deletion_of_a_table_marks_the_rows_until_it_is_resolved', a
   expect(payload(arm)!.rows).toHaveLength(2);
 }, TIMEOUT);
 
-for (const kind of ['deleteTable'] as const) {
+for (const kind of ['deleteTable', 'deleteTableRow'] as const) {
   test(`suggesting_${kind}_keeps_an_earlier_row_deletion`, async () => {
     const arm = await inCell('C');
     expect(execute(arm, tableCommand(arm, 'deleteTableRow', { suggesting: bob })).status).toBe('applied');
