@@ -1,4 +1,4 @@
-import type { YrsCellLoc, YrsLoc, YrsTableLoc, YrsTableRange } from './index';
+import type { YrsCellLoc, YrsLoc, YrsStoryRange, YrsTableLoc, YrsTableRange } from './index';
 import { tableAnchors, type TableCellAnchor, type TablePayload } from './storyPlainText';
 import type {
   DocxCommandIntent,
@@ -7,6 +7,7 @@ import type {
   DocxWorkerCommandState,
 } from './residentCommandProtocol';
 import { readCellSelection, resolveLiveCell, rootOf } from './residentCommandTableSelection';
+import { prepareFormulas, type FormulaEdit } from './tableFormulaCommand';
 import { isTableUnavailableRefusal, isUnavailableTablePayload } from './tableUnavailable';
 
 export type TableCommandKind =
@@ -21,6 +22,7 @@ export interface DocxTableCommandTarget {
   range: YrsTableRange;
   table: YrsTableLoc;
   near: YrsLoc | null;
+  formulas?: FormulaEdit;
 }
 
 const TABLE_COMMANDS = {
@@ -115,7 +117,8 @@ export function liveTableAncestors(engine: DocxWorkerCommandEngine, story: strin
 export function preflightTableCommand(
   engine: DocxWorkerCommandEngine,
   command: TableCommandIntent,
-  selection: DocxCommandSelection
+  selection: DocxCommandSelection,
+  range: YrsStoryRange
 ): { target: DocxTableCommandTarget } | { reason: string } {
   let resolved = resolveTableTarget(engine, selection);
   if (!resolved) {
@@ -144,6 +147,10 @@ export function preflightTableCommand(
   if (command.kind === 'setTableProperties' && command.payload.expectVersion !== undefined &&
     command.payload.expectVersion !== engine.proposalEngine.version()) {
     return { reason: 'stale-version' };
+  }
+  if (command.kind === 'setTableProperties' && command.payload.op !== 'patch') {
+    const formulas = prepareFormulas(engine, resolved, command.payload.patch, range);
+    return 'reason' in formulas ? formulas : { target: { ...resolved, near: null, formulas } };
   }
   const removes = command.kind === 'deleteTable' || command.kind === 'deleteTableRow' || command.kind === 'deleteTableColumn';
   return { target: { ...resolved, near: removes ? nearTable(engine, resolved.table) : null } };
@@ -247,6 +254,25 @@ function caretInCellStory(
   return paragraph ? { story, paraId: paragraph.paraId, offset: 0 } : null;
 }
 
+function writeFormulas(
+  engine: DocxWorkerCommandEngine,
+  edit: FormulaEdit,
+  keep: YrsLoc,
+  place: (at: YrsLoc | null) => void
+): void {
+  if ('update' in edit) {
+    if (edit.update.length) engine.updateFormulas(edit.update);
+    place(caretInCellStory(engine, keep.story, keep));
+    return;
+  }
+  const { range } = engine.insertFormula(edit.insert);
+  if (!range) throw new Error('Formula receipt lacks range');
+  // The text goes after the formula is in, so that the formula is formatted like it.
+  const removed = edit.over && engine.deleteRange(edit.over).range;
+  place(removed ? { story: removed.story, paraId: removed.start.paraId, offset: removed.start.offset + 1 }
+    : { story: range.story, ...range.end });
+}
+
 /** Runs inside the caller's discrete undo group. */
 export function applyTableCommand(
   engine: DocxWorkerCommandEngine,
@@ -312,7 +338,8 @@ export function applyTableCommand(
       engine.setCellBorders(target.range, command.payload.borders);
       break;
     case 'setTableProperties':
-      engine.setTableProperties(target.table, command.payload.patch);
+      if (command.payload.op === 'patch') engine.setTableProperties(target.table, command.payload.patch);
+      else if (target.formulas) writeFormulas(engine, target.formulas, keep, place);
       break;
   }
   if (engine.proposalEngine.version() !== version) state.storedMarks = null;

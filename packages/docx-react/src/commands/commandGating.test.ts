@@ -63,6 +63,9 @@ const TABLE_ACTIONS: readonly DocxTableAction[] = [
   { type: 'toggleHeaderRow' },
   { type: 'distributeColumns' },
   { type: 'autoFitContents' },
+  { type: 'tableFormula', formula: '=SUM(ABOVE)' },
+  { type: 'openTableFormula' },
+  { type: 'updateTableFormulas' },
 ];
 
 const UNSUPPORTED_TABLE_ACTIONS = new Set([
@@ -74,6 +77,9 @@ const UNSUPPORTED_TABLE_ACTIONS = new Set([
   'toggleHeaderRow',
   'distributeColumns',
   'autoFitContents',
+  'tableFormula',
+  'openTableFormula',
+  'updateTableFormulas',
 ]);
 
 const SUGGESTING_TABLE_ACTIONS = new Set([

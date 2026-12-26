@@ -59,4 +59,5 @@ export interface TableContextInfo {
   columnSpan?: number;
   cellBorderColor?: ColorValue;
   cellBackgroundColor?: string;
+  cellFormula?: { formula: string; format: string | null };
 }
