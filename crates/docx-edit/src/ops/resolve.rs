@@ -41,12 +41,15 @@ use yrs::{Any, Map, MapRef, Out, ReadTxn, StickyIndex, Text, TextRef, Transactio
 
 use crate::op::{OpError, OpResult, Receipt, loc_range_in_txn};
 use crate::ops::bookmarks::{Carry, Change};
-use crate::ops::paragraph::{TABS, sync_original_formatting};
+use crate::ops::paragraph::{
+    TABS, inherit_tab_stops, restore_paragraph_style, sync_original_formatting,
+};
 use crate::ops::table::resolve_table_row_revisions;
 use crate::ops::{
     After, Chunk, ChunkKind, inherit_block_revisions, is_move_pair, remove_units, snapshot,
 };
 use crate::queries::revision_parts;
+use crate::seed::SourceMetadata;
 use crate::{
     DEL, EditCtx, EditingDoc, INS, PPR_CHANGE, PPR_DEL, PPR_INS, RevisionId, StoryRange,
     check_range, story_ref,
@@ -228,7 +231,17 @@ fn property_map<'a>(change: &'a Any, key: &str) -> Option<&'a HashMap<String, An
 /// properties the change introduced are removed, then the previous values are
 /// written back. Introducing `numPr` also clears the derived list attributes.
 /// Schema-managed keys are never touched.
-fn restore_paragraph_properties(txn: &mut TransactionMut<'_>, map: &MapRef, change: &Any) {
+#[allow(clippy::too_many_arguments)]
+fn restore_paragraph_properties(
+    txn: &mut TransactionMut<'_>,
+    source: Option<&SourceMetadata>,
+    story_id: &str,
+    story: &TextRef,
+    chunks: &[Chunk],
+    pilcrow: u32,
+    map: &MapRef,
+    change: &Any,
+) {
     let previous = property_map(change, "previousFormatting");
     let current = property_map(change, "currentFormatting");
     if let Some(current) = current {
@@ -265,20 +278,40 @@ fn restore_paragraph_properties(txn: &mut TransactionMut<'_>, map: &MapRef, chan
             }
         }
     }
+    // A change read from a file names the style as `styleId`: writing its keys back leaves the live style.
+    let style = |formatting: Option<&HashMap<String, Any>>| {
+        formatting.and_then(|formatting| formatting.get("styleId").cloned())
+    };
+    if let Some(source) = source
+        && style(previous) != style(current)
+    {
+        let earlier = previous.cloned().unwrap_or_default();
+        restore_paragraph_style(source, txn, story_id, story, chunks, pilcrow, map, &earlier);
+        return;
+    }
     // A change read from a file does not hold the direct formatting that a save starts from.
     let holds = |formatting: Option<&HashMap<String, Any>>, key: &str| {
         formatting.is_some_and(|formatting| formatting.contains_key(key))
     };
     if !holds(previous, "_originalFormatting") && (holds(previous, TABS) || holds(current, TABS)) {
         sync_original_formatting(txn, map, &[TABS], &[]);
+        if let Some(source) = source {
+            inherit_tab_stops(source, txn, story_id, map);
+        }
     }
 }
 
 /// Resolves the `pPrChange` records on one pilcrow. Matching records are
 /// consumed — rejecting restores their captured properties, accepting only
 /// drops them — and non-matching records stay for a later resolve.
+#[allow(clippy::too_many_arguments)]
 fn resolve_paragraph_property_changes(
     txn: &mut TransactionMut<'_>,
+    source: Option<&SourceMetadata>,
+    story_id: &str,
+    story: &TextRef,
+    chunks: &[Chunk],
+    pilcrow: u32,
     map: &MapRef,
     mode: ResolveMode,
     filter: Option<&str>,
@@ -294,7 +327,9 @@ fn resolve_paragraph_property_changes(
         if active_stamp(Some(change.clone()), filter).is_some() {
             record(resolved, Some(&change));
             if mode == ResolveMode::Reject {
-                restore_paragraph_properties(txn, map, &change);
+                restore_paragraph_properties(
+                    txn, source, story_id, story, chunks, pilcrow, map, &change,
+                );
             }
         } else {
             remaining.push(change);
@@ -412,8 +447,10 @@ fn remove_resolved_move_ranges(
 /// Resolves one story's tracked changes in place. `span` limits the walk to a story range
 /// (`None` = the whole story, the by-id path); `filter` limits it to one revision id.
 /// Returns the number of units physically removed inside `span`.
+#[allow(clippy::too_many_arguments)]
 fn resolve_story(
     txn: &mut TransactionMut<'_>,
+    source: Option<&SourceMetadata>,
     story_id: &str,
     story: &TextRef,
     mode: ResolveMode,
@@ -456,7 +493,18 @@ fn resolve_story(
         }
         match &chunk.kind {
             ChunkKind::Pilcrow(map) => {
-                resolve_paragraph_property_changes(txn, map, mode, filter, resolved);
+                resolve_paragraph_property_changes(
+                    txn,
+                    source,
+                    story_id,
+                    story,
+                    &chunks,
+                    chunk.start,
+                    map,
+                    mode,
+                    filter,
+                    resolved,
+                );
                 // A suggested split/merge stamps BOTH the pilcrow unit's text attr and the
                 // pPr marker; either signal (matching the filter) selects the mark.
                 let ppr_ins = active_stamp(map_stamp(map, txn, PPR_INS), filter);
@@ -624,6 +672,7 @@ impl EditingDoc {
     ) -> OpResult<Receipt> {
         let _watch = self.watch_provenance(crate::provenance::WatchKind::All);
         let mut txn = self.transact_for(ctx);
+        let source = self.source_metadata();
         let mut resolved: Vec<String> = Vec::new();
         match target {
             ChangeTarget::Range(range) => {
@@ -647,6 +696,7 @@ impl EditingDoc {
                 )?;
                 let removed = resolve_story(
                     &mut txn,
+                    source.as_deref(),
                     &range.story,
                     &story,
                     mode,
@@ -711,6 +761,7 @@ impl EditingDoc {
                     )?;
                     resolve_story(
                         &mut txn,
+                        source.as_deref(),
                         story_id,
                         story,
                         mode,
