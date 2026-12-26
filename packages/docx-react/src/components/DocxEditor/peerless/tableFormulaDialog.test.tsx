@@ -84,6 +84,7 @@ test('a refused formula keeps the dialog open and says why', async () => {
     ['formula-missing-cell', 'The formula refers to a cell that is not in the table.'],
     ['formula-ambiguous-number', 'Some numbers, such as 1,250, could be thousands or fractions. Write thousands without a separator.'],
     ['formula-locked', 'The formula in this cell is locked.'],
+    ['formula-too-complex', 'The formulas are too long, or too many of them depend on one another.'],
     ['a-later-reason', 'The command could not be completed.'],
   ]) {
     answer({ ok: false, failure: { code: 'command-failed', message: message! } });

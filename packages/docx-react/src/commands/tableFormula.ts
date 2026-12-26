@@ -14,6 +14,7 @@ const REASONS: Readonly<Record<string, TranslationKey>> = {
   'formula-missing-cell': 'table.formula.reasons.missingCell',
   'formula-no-cells': 'table.formula.reasons.noCells',
   'formula-cycle': 'table.formula.reasons.cycle',
+  'formula-too-complex': 'table.formula.reasons.tooComplex',
   'unsupported-suggesting': 'commands.reasons.suggestingUnsupported',
   'invalid-cell-target': 'commands.reasons.unsupportedSelection',
   'invalid-selection': 'commands.reasons.unsupportedSelection',

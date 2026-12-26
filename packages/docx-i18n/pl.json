@@ -707,7 +707,8 @@
         "unsupported": "Formuła zawiera element, którego nie można tu obliczyć, na przykład zakładkę.",
         "missingCell": "Formuła odwołuje się do komórki, której nie ma w tabeli.",
         "noCells": "Formuła nie znajduje innych komórek do obliczenia.",
-        "cycle": "Formuła odwołuje się do własnej komórki, bezpośrednio lub przez inną formułę."
+        "cycle": "Formuła odwołuje się do własnej komórki, bezpośrednio lub przez inną formułę.",
+        "tooComplex": "Formuły są za długie albo zbyt wiele z nich zależy od siebie nawzajem."
       }
     }
   },

@@ -707,7 +707,8 @@
         "unsupported": "Rumus berisi sesuatu yang tidak dapat dihitung di sini, misalnya bookmark.",
         "missingCell": "Rumus merujuk ke sel yang tidak ada dalam tabel.",
         "noCells": "Rumus tidak menemukan sel lain untuk dihitung.",
-        "cycle": "Rumus merujuk ke selnya sendiri, secara langsung atau melalui rumus lain."
+        "cycle": "Rumus merujuk ke selnya sendiri, secara langsung atau melalui rumus lain.",
+        "tooComplex": "Rumus terlalu panjang, atau terlalu banyak yang saling bergantung."
       }
     }
   },

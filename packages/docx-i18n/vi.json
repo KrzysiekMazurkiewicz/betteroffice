@@ -707,7 +707,8 @@
         "unsupported": "Công thức có nội dung không thể tính ở đây, chẳng hạn như dấu trang.",
         "missingCell": "Công thức tham chiếu đến một ô không có trong bảng.",
         "noCells": "Công thức không tìm thấy ô nào khác để tính.",
-        "cycle": "Công thức tham chiếu đến chính ô của nó, trực tiếp hoặc qua công thức khác."
+        "cycle": "Công thức tham chiếu đến chính ô của nó, trực tiếp hoặc qua công thức khác.",
+        "tooComplex": "Các công thức quá dài hoặc quá nhiều công thức phụ thuộc lẫn nhau."
       }
     }
   },

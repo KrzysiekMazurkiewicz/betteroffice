@@ -17,7 +17,7 @@ test('separators_follow_the_language', () => {
     ['de', '1.000', 1000], ['de', '0,125', 0.125], ['pt-BR', '1.234.567', 1234567], ['fr', '1\u202f234,5', 1234.5], ['ja', '1,000', 1000],
   ]);
   for (const text of ['', 'none', 'No. 5']) expect(read(text, 'pl')).toBeNull();
-  expect([readTableNumber('1,50', 'pl', false), readTableNumber('7,5%', 'pl', false)]).toEqual([{ value: 1.5, digits: 2 }, { value: 0.075, digits: 3 }]);
+  expect([readTableNumber('1,50', 'pl', false), readTableNumber('7,5%', 'pl', false)]).toEqual([{ value: 1.5, digits: 2, unit: null }, { value: 0.075, digits: 3, unit: '%' }]);
 });
 
 test('a_number_that_may_be_a_thousand_or_a_fraction_is_ambiguous', () => {
@@ -33,7 +33,7 @@ test('a_number_that_may_be_a_thousand_or_a_fraction_is_ambiguous', () => {
 test('what_starts_like_a_number_is_never_skipped_as_text', () => {
   expectRead([
     ['en', '-$1,250.50', -1250.5], ['en', '$-5', -5], ['en', '($3.00)', -3], ['en', 'R$ 5', 5], ['en', 'EUR 20', 20], ['en', '%20', 0.2],
-    ...['$20.00 net', '3 pcs', '01.02.2025', '$1,00,0', '$5 USD', '-$-5', '$.50', '.5', '$1.2.3', '0,125.50', '\u0661\u0662\u0663']
+    ...['$20.00 net', '3 pcs', '01.02.2025', '$1,00,0', '1,2,345', '1,25,00', '1.25.000', '$5 USD', '-$-5', '.5.5', '$1.2.3', '0,125.50']
       .map((text) => ['en', text, 'not-a-number'] as const),
   ]);
 });
@@ -43,4 +43,22 @@ test('numbers_of_another_convention_are_recognized', () => {
     ['pl', '1,234.56', true], ['pl', '1,234,567', true], ['pl', '12.5', true], ['pl', '1 234,56', false], ['pl', '1,234', false], ['pl', '1.234', false],
     ['en', '1.234,56', true], ['en', '1,234.56', false], ['en', 'text 1.234,56', false],
   ] as const) expect([language, text, writtenOtherwise(text, language)]).toEqual([language, text, otherwise]);
+});
+
+test('numbers_are_read_in_the_digits_and_groups_of_the_language', () => {
+  expectRead([
+    ['ar', '١٠', 10], ['ar', '١٬٢٣٤٫٥', 1234.5], ['ar', '١٢٬٣٤٥', 12345], ['ar', '\u200f-٥', -5], ['ar', '٪٣', 0.03], ['ar', '٤٪', 0.04],
+    ['fa', '۹۹٫۵', 99.5], ['hi', '९९,९९९', 99999], ['hi', '१,२५,०००', 125000], ['hi', '12,34,567', 1234567],
+    ['en', '1,25,000', 125000], ['en', '12,34,567.50', 1234567.5], ['pl', '1,25,000', 125000], ['de-CH', '1’234', 1234], ['de-CH', "1'234'567", 1234567],
+  ]);
+});
+
+test('a_fraction_needs_no_whole_part', () => {
+  expectRead([['en', '.5', 0.5], ['en', '-.5', -0.5], ['pl', ',5', 0.5], ['en', '$.25', 0.25]]);
+});
+
+test('the_unit_of_a_number_is_named_alike', () => {
+  for (const [text, unit] of [['7 PLN', 'zł'], ['7 zł', 'zł'], ['$5', '$'], ['5 eur', 'EUR'], ['5%', '%'], ['5', null]] as const) {
+    expect([text, readTableNumber(text, 'pl', false)]).toMatchObject([text, { unit }]);
+  }
 });

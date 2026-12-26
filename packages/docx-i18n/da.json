@@ -707,7 +707,8 @@
         "unsupported": "Formlen indeholder noget, der ikke kan beregnes her, f.eks. et bogmærke.",
         "missingCell": "Formlen henviser til en celle, der ikke er i tabellen.",
         "noCells": "Formlen finder ingen andre celler at beregne med.",
-        "cycle": "Formlen henviser til sin egen celle, direkte eller gennem en anden formel."
+        "cycle": "Formlen henviser til sin egen celle, direkte eller gennem en anden formel.",
+        "tooComplex": "Formlerne er for lange, eller for mange af dem afhænger af hinanden."
       }
     }
   },

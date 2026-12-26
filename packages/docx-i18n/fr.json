@@ -707,7 +707,8 @@
         "unsupported": "La formule contient un élément qui ne peut pas être calculé ici, par exemple un signet.",
         "missingCell": "La formule fait référence à une cellule qui n’est pas dans le tableau.",
         "noCells": "La formule ne trouve aucune autre cellule à calculer.",
-        "cycle": "La formule fait référence à sa propre cellule, directement ou par une autre formule."
+        "cycle": "La formule fait référence à sa propre cellule, directement ou par une autre formule.",
+        "tooComplex": "Les formules sont trop longues ou trop nombreuses à dépendre les unes des autres."
       }
     }
   },

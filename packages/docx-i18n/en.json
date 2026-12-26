@@ -707,7 +707,8 @@
         "unsupported": "The formula contains something that can't be calculated here, such as a bookmark.",
         "missingCell": "The formula refers to a cell that is not in the table.",
         "noCells": "The formula finds no other cells to calculate with.",
-        "cycle": "The formula refers to its own cell, directly or through another formula."
+        "cycle": "The formula refers to its own cell, directly or through another formula.",
+        "tooComplex": "The formulas are too long, or too many of them depend on one another."
       }
     }
   },

@@ -1,6 +1,6 @@
 import { numberMarks } from '../utils/numberMarks';
 import { tableAnchors, type TableCellAnchor, type TablePayload } from './storyPlainText';
-import { readTableNumber, writtenOtherwise, type TableNumber } from './tableNumber';
+import { latinDigits, readTableNumber, writtenOtherwise } from './tableNumber';
 
 /**
  * Word's table formulas (`=SUM(ABOVE) \# "0.00"`), read with the separators of a language: where
@@ -16,7 +16,16 @@ export type FormulaCellError = keyof typeof FORMULA_ERRORS;
 
 export type FormulaErrorCode =
   | FormulaCellError
-  | 'syntax' | 'unknown-function' | 'argument-count' | 'picture' | 'unsupported' | 'ambiguous-number';
+  | 'syntax' | 'unknown-function' | 'argument-count' | 'picture' | 'unsupported' | 'ambiguous-number' | 'too-complex';
+
+/** Characters of a field code and of a number format, and brackets, signs or calls in one another. */
+const MAX_CODE = 2000;
+const MAX_PICTURE = 100;
+const MAX_NESTING = 32;
+/** Formulas that wait for one another. */
+const MAX_CHAIN = 50;
+/** Cells read and characters of code calculated for one table. */
+const MAX_WORK = 10_000_000;
 
 export class FormulaError extends Error {
   constructor(readonly code: FormulaErrorCode, private readonly detail = '') {
@@ -45,7 +54,7 @@ interface FormulaScope {
   only(cell: FormulaCell): number;
   cellAt(row: number, column: number): FormulaCell;
   area(top: number, left: number, bottom: number, right: number): FormulaCell[];
-  side(side: Side): FormulaCell[];
+  side(side: Side): Iterable<FormulaCell>;
   digits(count: number): void;
 }
 
@@ -108,8 +117,9 @@ function divide(value: number, by: number): number {
 
 /** Rounds halves away from zero, as decimal digits read; `digits` below zero round tens and hundreds. */
 function roundTo(value: number, digits: number): number {
-  const scale = 10 ** Math.abs(digits);
+  const scale = 10 ** Math.min(Math.abs(digits), 300);
   const scaled = Math.abs(digits < 0 ? value / scale : value * scale);
+  if (!Number.isFinite(scaled)) return value;
   const rounded = Math.round(scaled * (1 + Number.EPSILON));
   return Math.sign(value) * (digits < 0 ? rounded * scale : rounded / scale);
 }
@@ -164,6 +174,7 @@ const wholeRange = (name: string | number) => `${name}:${name}`;
 
 /** Parses a field code that starts with `=`. Bookmarks and switches other than a number format are `unsupported`. */
 function parseTableFormula(instruction: string, language: string): TableFormula {
+  if (instruction.length > MAX_CODE) throw new FormulaError('too-complex');
   const switches = instruction.search(/\\[#*@!]/);
   const code = (switches < 0 ? instruction : instruction.slice(0, switches)).trim();
   if (!code.startsWith('=')) throw new FormulaError('syntax');
@@ -188,6 +199,13 @@ export function describeFormula(instruction: string): { formula: string; format:
 
 function parseExpression(tokens: string[]): Evaluate {
   let at = 0;
+  let nesting = 0;
+  const nested = (parse: () => Operand): Operand => {
+    if (++nesting > MAX_NESTING) throw new FormulaError('too-complex');
+    const operand = parse();
+    nesting -= 1;
+    return operand;
+  };
   const peek = () => tokens[at];
   const take = (...options: string[]) => options.includes(tokens[at]!) ? tokens[at++] : undefined;
   const unexpected = (): never => {
@@ -196,11 +214,11 @@ function parseExpression(tokens: string[]): Evaluate {
   const expect = (token: string) => { if (!take(token)) unexpected(); };
 
   const reference = (first: string): Operand | null => {
-    const cell = /^([A-Z]{1,3})([1-9]\d*)$/i;
+    const cell = /^([A-Z]{1,3})([1-9]\d{0,8})$/i;
     const parse = (token: string | undefined) => {
       const a1 = token === undefined ? null : cell.exec(token);
       if (a1) return { row: Number(a1[2]) - 1, column: columnIndex(a1[1]!) };
-      const rc = token === undefined ? null : /^R([1-9]\d*)C([1-9]\d*)$/i.exec(token);
+      const rc = token === undefined ? null : /^R([1-9]\d{0,8})C([1-9]\d{0,8})$/i.exec(token);
       return rc ? { row: Number(rc[1]) - 1, column: Number(rc[2]) - 1 } : null;
     };
     const numbers = (cells: (scope: FormulaScope) => FormulaCell[]): Operand => ({
@@ -211,7 +229,7 @@ function parseExpression(tokens: string[]): Evaluate {
       const second = tokens[at + 1];
       const from = parse(first);
       const to = parse(second);
-      const line = (token: string | undefined) => /^[1-9]\d*$/.test(token ?? '') ? Number(token) - 1 : null;
+      const line = (token: string | undefined) => /^[1-9]\d{0,8}$/.test(token ?? '') ? Number(token) - 1 : null;
       const column = (token: string | undefined) => /^[A-Z]{1,3}$/i.test(token ?? '') ? columnIndex(token!) : null;
       let area: [number, number, number, number] | null = null;
       if (from && to) area = [from.row, from.column, to.row, to.column];
@@ -248,7 +266,7 @@ function parseExpression(tokens: string[]): Evaluate {
   const call = (name: string): Operand => {
     const args: Operand[] = [];
     if (!take(')')) {
-      do args.push(expression()); while (take(';', ','));
+      do args.push(nested(expression)); while (take(';', ','));
       expect(')');
     }
     const list = Object.hasOwn(LISTS, name) ? LISTS[name] : undefined;
@@ -268,7 +286,7 @@ function parseExpression(tokens: string[]): Evaluate {
 
   const primary = (): Operand => {
     if (take('(')) {
-      const { value } = expression();
+      const { value } = nested(expression);
       expect(')');
       return { value };
     }
@@ -291,25 +309,22 @@ function parseExpression(tokens: string[]): Evaluate {
   const unary = (): Operand => {
     const sign = take('-', '+');
     if (sign) {
-      const { value } = unary();
+      const { value } = nested(unary);
       return { value: sign === '-' ? (scope) => -value(scope) : value };
     }
-    let operand = primary();
-    while (take('%')) {
-      const { value } = operand;
-      operand = { value: (scope) => { scope.digits(2); return value(scope) / 100; } };
-    }
-    return operand;
+    const operand = primary();
+    let by = 1;
+    while (take('%')) by *= 100;
+    return by === 1 ? operand : { value: (scope) => { scope.digits(2); return operand.value(scope) / by; } };
   };
 
   const binary = (next: () => Operand, operators: Record<string, (a: number, b: number) => number>) => (): Operand => {
-    let left = next();
+    const first = next();
+    const rest: { run: (a: number, b: number) => number; value: Evaluate }[] = [];
     for (let operator = take(...Object.keys(operators)); operator; operator = take(...Object.keys(operators))) {
-      const run = operators[operator]!;
-      const [a, b] = [left.value, next().value];
-      left = { value: (scope) => run(a(scope), b(scope)) };
+      rest.push({ run: operators[operator]!, value: next().value });
     }
-    return left;
+    return rest.length ? { value: (scope) => rest.reduce((left, { run, value }) => run(left, value(scope)), first.value(scope)) } : first;
   };
   const power = binary(unary, { '^': (a, b) => a ** b });
   const product = binary(power, { '*': (a, b) => a * b, '/': divide });
@@ -327,7 +342,7 @@ export function formatNumber(value: number, picture: string, language: string): 
   const { decimal } = numberMarks(language);
   const sections = picture.match(/(?:'[^']*'|[^;'])+/g) ?? [''];
   const [positive = '', negative, zero] = sections;
-  if (sections.length > 3) throw new FormulaError('picture', picture);
+  if (sections.length > 3 || picture.length > MAX_PICTURE) throw new FormulaError('picture', picture);
   if (zero !== undefined && value === 0) return section(0, zero, false, decimal);
   return value < 0 && negative !== undefined ? section(-value, negative, false, decimal) : section(value, positive, true, decimal);
 }
@@ -379,49 +394,69 @@ function section(value: number, picture: string, signed: boolean, decimal: '.' |
 /** Text of a cell, and its formulas as they stand in it. */
 export type FormulaCellPart = string | { instruction: string; result: string };
 
+interface RowCell {
+  cell: FormulaCell;
+  anchor: TableCellAnchor;
+}
+
 /** Calculates the formulas of one table; a formula another one reads is calculated first. */
 export class TableFormulas {
-  private readonly rows: { cell: FormulaCell; anchor: TableCellAnchor }[][];
-  private readonly deleted: ReadonlySet<number>;
+  private readonly rows: RowCell[][];
+  private readonly places = new Map<string, { row: number; anchor: TableCellAnchor }>();
   private readonly headers: number;
-  private readonly shown = new Map<string, { text: string; value?: number }>();
+  private readonly parts = new Map<string, readonly FormulaCellPart[]>();
+  private readonly shown = new Map<string, { text: string; value?: number } | FormulaError>();
+  private readonly numbers = new Map<string, ReturnType<typeof readTableNumber>>();
   private readonly reading = new Set<string>();
+  private work = 0;
   private mixed?: boolean;
 
   constructor(table: TablePayload, private readonly read: (story: string) => readonly FormulaCellPart[], private readonly language: string) {
-    const { anchors } = tableAnchors(table);
-    this.rows = table.rows.map((_, row) => anchors
-      .filter((anchor) => anchor.row <= row && row < anchor.row + anchor.rowspan)
-      .sort((a, b) => a.column - b.column)
-      .map((anchor, index) => ({
-        anchor, cell: { name: `${columnName(index)}${row + 1}`, story: anchor.row === row ? anchor.story : null },
-      })));
-    this.deleted = new Set(table.rows.flatMap((row, index) => row.trPr?.trDel ? [index] : []));
+    const rows: TableCellAnchor[][] = table.rows.map(() => []);
+    for (const anchor of tableAnchors(table).anchors) {
+      this.places.set(anchor.story, { row: anchor.row, anchor });
+      for (let row = anchor.row; row < anchor.row + anchor.rowspan; row += 1) rows[row]!.push(anchor);
+    }
+    // A cell merged down counts once, in the row that holds its text, and a row suggested for deletion not at all.
+    this.rows = rows.map((anchors, row) => anchors.sort((a, b) => a.column - b.column).map((anchor, index) => ({
+      anchor, cell: { name: `${columnName(index)}${row + 1}`, story: anchor.row === row && !table.rows[row]!.trPr?.trDel ? anchor.story : null },
+    })));
     const body = table.rows.findIndex((row) => row.trPr?.isHeader !== true);
     this.headers = body < 0 ? table.rows.length : body;
   }
 
   /** What `instruction` shows in the cell of `story`. Throws a {@link FormulaError}. */
   calculate(story: string, instruction: string): string {
+    if (this.mixed === undefined) {
+      this.mixed = this.otherwise();
+      // From the top, so that a column of formulas that each read the one above never waits in a chain.
+      for (const { cell } of this.rows.flat()) {
+        try {
+          if (cell.story !== null) this.show(cell.story);
+        } catch (error) {
+          if (!(error instanceof FormulaError)) throw error;
+        }
+      }
+    }
     return this.evaluate(story, instruction).text;
   }
 
+  private spend(work: number): void {
+    this.work += work;
+    if (this.work > MAX_WORK) throw new FormulaError('too-complex');
+  }
+
   private evaluate(story: string, instruction: string): { text: string; value: number } {
+    this.spend(instruction.length);
     const formula = parseTableFormula(instruction, this.language);
-    const row = this.rows.findIndex((cells) => cells.some(({ cell }) => cell.story === story));
-    const at = this.rows[row]?.find(({ cell }) => cell.story === story);
+    const at = this.places.get(story);
     if (!at) throw new FormulaError('missing-cell');
     let digits = 2;
-    const entries = (cells: FormulaCell[]) => {
-      const others = cells.filter((cell) => cell.story !== story);
-      if (!others.length) throw new FormulaError('no-cells');
-      return others;
-    };
     // Its picture shows how the numbers it reads are written, and so do the cells of the table.
-    const mixed = this.otherwise() || (formula.picture !== null &&
+    const mixed = this.mixed || (formula.picture !== null &&
       writtenOtherwise(formatNumber(1234567.5, formula.picture, this.language), this.language));
     const number = (cell: FormulaCell) => {
-      const found = cell.story === null ? null : this.number(cell.story, cell, mixed);
+      const found = this.number(cell, mixed);
       if (found) digits = Math.max(digits, found.digits);
       return found?.value ?? null;
     };
@@ -429,15 +464,15 @@ export class TableFormulas {
       digits: (count) => { digits = Math.max(digits, count); },
       number,
       only: (cell) => {
-        const text = cell.story === null ? '' : this.show(cell.story).text.trim();
-        if (!text) return 0;
+        const text = cell.story === null ? '' : this.show(cell.story).text;
+        if (!text.trim()) return 0;
         const found = number(cell);
-        if (found === null) throw new FormulaError('not-a-number', `${cell.name} ${text}`);
+        if (found === null) throw new FormulaError('not-a-number', described(cell, text));
         return found;
       },
-      cellAt: (toRow, column) => {
-        const found = this.rows[toRow]?.[column]?.cell;
-        if (!found) throw new FormulaError('missing-cell', `${columnName(column)}${toRow + 1}`);
+      cellAt: (row, column) => {
+        const found = this.rows[row]?.[column]?.cell;
+        if (!found) throw new FormulaError('missing-cell', `${columnName(column)}${row + 1}`);
         if (found.story === story) throw new FormulaError('cycle', found.name);
         return found;
       },
@@ -445,67 +480,103 @@ export class TableFormulas {
         if (top >= this.rows.length || (bottom !== Infinity && bottom >= this.rows.length)) {
           throw new FormulaError('missing-cell', wholeRange((top >= this.rows.length ? top : bottom) + 1));
         }
-        const width = Math.max(...this.rows.slice(top, bottom + 1).map((cells) => cells.length));
+        const rows = this.rows.slice(top, bottom + 1);
+        const width = rows.reduce((most, cells) => Math.max(most, cells.length), 0);
         if (left >= width || (right !== Infinity && right >= width)) {
           throw new FormulaError('missing-cell', wholeRange(columnName(left >= width ? left : right)));
         }
-        return entries(this.rows.slice(top, bottom + 1).flatMap((cells) => cells.slice(left, right + 1)).map(({ cell }) => cell));
+        const others = rows.flatMap((cells) => cells.slice(left, right + 1)).map(({ cell }) => cell).filter((cell) => cell.story !== story);
+        if (!others.length) throw new FormulaError('no-cells');
+        return others;
       },
-      side: (side) => {
-        if (side === 'LEFT' || side === 'RIGHT') {
-          const cells = this.rows[row]!.filter(({ anchor }) => side === 'LEFT'
-            ? anchor.column < at.anchor.column : anchor.column > at.anchor.column);
-          return entries((side === 'LEFT' ? cells.reverse() : cells).map(({ cell }) => cell));
-        }
-        const from = side === 'ABOVE' ? this.headers : Math.max(row + at.anchor.rowspan, this.headers);
-        const rows = this.rows.map((cells, index) => ({ cells, index })).slice(from, side === 'ABOVE' ? row : undefined)
-          .filter(({ index }) => !this.deleted.has(index));
-        if (side === 'ABOVE') rows.reverse();
-        // A cell merged down counts once, in the row that holds its text.
-        return entries(rows.flatMap(({ cells }) => cells.find(({ anchor }) => anchor.column <= at.anchor.column &&
-          at.anchor.column < anchor.column + anchor.colspan)?.cell ?? []).filter((cell) => cell.story !== null));
-      },
+      side: (side) => this.side(side, at),
     });
     if (!Number.isFinite(value) || Math.abs(value) >= 1e15) throw new FormulaError('too-large');
     const picture = formula.picture ?? `0${numberMarks(this.language).decimal}${'#'.repeat(Math.min(digits, 10))}`;
     return { text: formatNumber(value, picture, this.language), value };
   }
 
-  private number(story: string, cell: FormulaCell, mixed: boolean): TableNumber | null {
-    const { text, value } = this.show(story);
-    const number = readTableNumber(text, this.language, mixed, value);
-    if (typeof number === 'string') throw new FormulaError(number, `${cell.name} ${text.trim()}`);
+  /** The cells on one side of a formula, from the one beside it on. */
+  private *side(side: Side, { row, anchor }: { row: number; anchor: TableCellAnchor }): Iterable<FormulaCell> {
+    let any = false;
+    if (side === 'LEFT' || side === 'RIGHT') {
+      const cells = this.rows[row]!.filter((other) => side === 'LEFT' ? other.anchor.column < anchor.column : other.anchor.column > anchor.column);
+      for (const { cell } of side === 'LEFT' ? cells.reverse() : cells) {
+        any = true;
+        yield cell;
+      }
+    } else {
+      const step = side === 'ABOVE' ? -1 : 1;
+      const from = side === 'ABOVE' ? row - 1 : Math.max(row + anchor.rowspan, this.headers);
+      for (let at = from; at >= this.headers && at < this.rows.length; at += step) {
+        const cell = this.rows[at]!.find((other) => other.anchor.column <= anchor.column &&
+          anchor.column < other.anchor.column + other.anchor.colspan)?.cell;
+        if (!cell || cell.story === null) continue;
+        any = true;
+        yield cell;
+      }
+    }
+    if (!any) throw new FormulaError('no-cells');
+  }
+
+  private number(cell: FormulaCell, mixed: boolean) {
+    this.spend(1);
+    if (cell.story === null) return null;
+    const key = `${mixed} ${cell.story}`;
+    let number = this.numbers.get(key);
+    if (number === undefined) {
+      const { text, value } = this.show(cell.story);
+      number = readTableNumber(text, this.language, mixed, value);
+      this.numbers.set(key, number);
+    }
+    if (typeof number === 'string') throw new FormulaError(number, described(cell, this.show(cell.story).text));
     return number;
+  }
+
+  private partsOf(story: string): readonly FormulaCellPart[] {
+    let parts = this.parts.get(story);
+    if (!parts) this.parts.set(story, parts = this.read(story));
+    return parts;
   }
 
   /** Whether a cell of the table is {@link writtenOtherwise}, by the results stored in it. */
   private otherwise(): boolean {
-    return this.mixed ??= this.rows.flat().some(({ cell: { story } }) => story !== null && writtenOtherwise(
-      this.read(story).map((part) => typeof part === 'string' ? part : part.result).join(''), this.language));
+    return this.rows.flat().some(({ cell: { story } }) => story !== null && writtenOtherwise(
+      this.partsOf(story).map((part) => typeof part === 'string' ? part : part.result).join(''), this.language));
   }
 
   /** The text of a cell, and its value where one formula makes all its digits. */
   private show(story: string): { text: string; value?: number } {
     const known = this.shown.get(story);
+    if (known instanceof FormulaError) throw known;
     if (known !== undefined) return known;
     if (this.reading.has(story)) throw new FormulaError('cycle');
+    if (this.reading.size >= MAX_CHAIN) throw new FormulaError('too-complex');
     this.reading.add(story);
     try {
-      const parts = this.read(story).map((part): { text: string; value?: number } => {
+      const parts = this.partsOf(story).map((part): { text: string; value?: number } => {
         if (typeof part === 'string') return { text: part };
         try {
           return this.evaluate(story, part.instruction);
         } catch (error) {
-          if (error instanceof FormulaError && error.text() === null) return { text: part.result };
+          if (error instanceof FormulaError && error.text() === null && error.code !== 'too-complex') return { text: part.result };
           throw error;
         }
       });
-      const digits = parts.filter(({ text }) => /\d/.test(text));
+      const digits = parts.filter(({ text }) => /\d/.test(latinDigits(text)));
       const shown = { text: parts.map(({ text }) => text).join(''), ...(digits.length === 1 && { value: digits[0]!.value }) };
       this.shown.set(story, shown);
       return shown;
+    } catch (error) {
+      // The others depend on the formula that is being calculated.
+      if (error instanceof FormulaError && error.code !== 'cycle' && error.code !== 'too-complex') this.shown.set(story, error);
+      throw error;
     } finally {
       this.reading.delete(story);
     }
   }
 }
+
+/** A cell and the start of its text on one line, as an error names it. */
+const described = ({ name }: FormulaCell, text: string) =>
+  `${name} ${[...text.trim().replace(/\s+/g, ' ')].slice(0, 40).join('')}`;

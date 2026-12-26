@@ -707,7 +707,8 @@
         "unsupported": "Die Formel enthält etwas, das hier nicht berechnet werden kann, zum Beispiel eine Textmarke.",
         "missingCell": "Die Formel verweist auf eine Zelle, die nicht in der Tabelle ist.",
         "noCells": "Die Formel findet keine anderen Zellen zum Berechnen.",
-        "cycle": "Die Formel verweist auf ihre eigene Zelle, direkt oder über eine andere Formel."
+        "cycle": "Die Formel verweist auf ihre eigene Zelle, direkt oder über eine andere Formel.",
+        "tooComplex": "Die Formeln sind zu lang, oder zu viele hängen voneinander ab."
       }
     }
   },

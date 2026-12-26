@@ -83,14 +83,16 @@ export function prepareFormulas(
   const { language = 'en', errors } = patch;
   const table = engine.tablePayload(focused.story, focused.tableIndex) as TablePayload | null;
   if (!table || isUnavailableTablePayload(table) || !table.rows?.length) return { reason: 'invalid-cell-target' };
-  const formulas = new TableFormulas(table, (story) => cellParts(engine, story), language);
-  if ('formula' in patch) {
+  const instruction = 'formula' in patch ? ` ${patch.formula.trim()}${patch.format ? ` \\# "${patch.format}"` : ''} ` : null;
+  // Cells that read the edited one meet its new formula, so that a circle through it is found.
+  const formulas = new TableFormulas(table, (story) => instruction !== null && story === selected.story
+    ? [{ instruction, result: '' }] : cellParts(engine, story), language);
+  if (instruction !== null) {
     if (range.head.row !== range.anchor.row || range.head.column !== range.anchor.column) return { reason: 'single-cell-required' };
     const { story } = selected;
     const [current] = cellFormulas(engine, story);
     if (current?.locked) return { reason: 'formula-locked' };
     if (current?.nested) return { reason: 'formula-unsupported' };
-    const instruction = ` ${patch.formula.trim()}${patch.format ? ` \\# "${patch.format}"` : ''} `;
     let result: string;
     try {
       result = formulas.calculate(story, instruction);

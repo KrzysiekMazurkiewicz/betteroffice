@@ -5,4 +5,4 @@
 '@betteroffice/rust-crates': minor
 ---
 
-The table menu inserts, changes and updates formulas such as `=SUM(ABOVE)`, saved as Word fields. Numbers follow the editor's language, and ambiguous ones are refused. `tableAction` adds `tableFormula`, `openTableFormula` and `updateTableFormulas`.
+The table menu inserts, changes and updates formulas such as `=SUM(ABOVE)`, saved as Word fields and calculated in the editor's language. `tableAction` adds `tableFormula`, `openTableFormula` and `updateTableFormulas`.

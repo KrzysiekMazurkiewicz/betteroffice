@@ -707,7 +707,8 @@
         "unsupported": "De formule bevat iets dat hier niet kan worden berekend, zoals een bladwijzer.",
         "missingCell": "De formule verwijst naar een cel die niet in de tabel staat.",
         "noCells": "De formule vindt geen andere cellen om mee te rekenen.",
-        "cycle": "De formule verwijst naar de eigen cel, rechtstreeks of via een andere formule."
+        "cycle": "De formule verwijst naar de eigen cel, rechtstreeks of via een andere formule.",
+        "tooComplex": "De formules zijn te lang of te veel ervan zijn van elkaar afhankelijk."
       }
     }
   },

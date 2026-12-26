@@ -163,3 +163,48 @@ test('english_formulas_take_commas_between_arguments', () => {
   ] as const) expect([language, formula, refusal(() => calculate(rows, formula, 0, language))]).toEqual([language, formula, 'syntax']);
   expect(calculate(rows, '=A1*1.234', 0, 'pl')).toBe('4,936');
 });
+
+test('a_circle_through_the_formula_itself_is_found', () => {
+  const rows = [['=B1+1', '5'], ['3', '']];
+  const texts = (story: string): FormulaCellPart[] => {
+    const [row, column] = story.split(' ').map(Number);
+    return story === '0 1' ? [{ instruction: '=A1', result: '5' }] : rows[row!]![column!]!.startsWith('=')
+      ? [{ instruction: rows[row!]![column!]!, result: '6' }] : [rows[row!]![column!]!];
+  };
+  const table = { rows: rows.map((cells, row) => ({ cells: cells.map((_, column) => ({ story: `${row} ${column}` })) })) } as TablePayload;
+  expect(refusal(() => new TableFormulas(table, texts, 'en').calculate('0 1', '=A1'))).toBe('cycle');
+});
+
+test('long_columns_are_calculated_and_formulas_without_end_are_refused', () => {
+  const rows = 3000;
+  const column = (code: (row: number) => string) => {
+    const table = { rows: Array.from({ length: rows }, (_, row) => ({ cells: [{ story: `v${row}` }, { story: `f${row}` }] })) } as TablePayload;
+    return new TableFormulas(table, (story) => {
+      const row = Number(story.slice(1));
+      return story.startsWith('v') ? ['1'] : [{ instruction: code(row), result: '0' }];
+    }, 'en');
+  };
+  const running = column((row) => row ? `=B${row}+A${row + 1}` : '=A1');
+  expect(running.calculate(`f${rows - 1}`, `=B${rows - 1}+A${rows}`)).toBe('3000');
+  const totals = column((row) => `=SUM(A1:A${row + 1})`);
+  expect(totals.calculate(`f${rows - 1}`, '=SUM(LEFT)+B2999')).toBe('3000');
+  expect(refusal(() => column((row) => row === rows - 1 ? '=1' : `=B${row + 2}+1`).calculate('f0', '=B2+1'))).toBe('too-complex');
+  expect(refusal(() => column((row) => row ? `=DEFINED(B${row})+B${row}` : '=1/0').calculate('f2999', '=DEFINED(B2999)+B2999'))).toBe('divide-by-zero');
+  expect(refusal(() => column(() => '=SUM(A:A;A:A;A:A;A:A)').calculate('f0', '=SUM(A:A)+B2'))).toBe('too-complex');
+}, 20_000);
+
+test('codes_and_pictures_have_a_limit', () => {
+  const alone = (formula: string) => refusal(() => calculate([['1', '?']], formula, 0, 'en'));
+  for (const [formula, code] of [
+    [`=${'('.repeat(30)}1${')'.repeat(30)}`, 'none'], [`=${'('.repeat(900)}1${')'.repeat(900)}`, 'too-complex'], [`=${'-'.repeat(900)}1`, 'too-complex'],
+    [`=${'ABS('.repeat(300)}1${')'.repeat(300)}`, 'too-complex'], [`=1${'+1'.repeat(900)}`, 'none'], [`=1${'%'.repeat(1500)}`, 'none'], [`=1${'+1'.repeat(1000)}`, 'too-complex'],
+    [`=R1C${'9'.repeat(400)}`, 'unsupported'], [`=A${'9'.repeat(400)}`, 'unsupported'], ['=R1C999999999', 'missing-cell'],
+    [`=1 \\# "0.${'0'.repeat(90)}"`, 'none'], [`=1 \\# "0.${'0'.repeat(120)}"`, 'picture'],
+  ]) expect([formula, alone(formula!)]).toEqual([formula, code]);
+  expect([calculate([['?']], '=ROUND(1.25,400)', 0, 'en'), calculate([['?']], '=ROUND(1.25,-400)', 0, 'en')]).toEqual(['1.25', '0']);
+});
+
+test('an_error_names_the_start_of_a_cell_on_one_line', () => {
+  const long = `3 pcs\n${'\u{1f600}'.repeat(80)}`;
+  expect(failure(() => calculate([[long, '?']], '=A1', 0, 'en'))?.text()).toBe(`!Not a Number: A1 3 pcs ${'\u{1f600}'.repeat(34)}`);
+});

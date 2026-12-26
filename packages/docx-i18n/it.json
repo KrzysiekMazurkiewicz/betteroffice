@@ -707,7 +707,8 @@
         "unsupported": "La formula contiene un elemento che non può essere calcolato qui, ad esempio un segnalibro.",
         "missingCell": "La formula fa riferimento a una cella che non è nella tabella.",
         "noCells": "La formula non trova altre celle da calcolare.",
-        "cycle": "La formula fa riferimento alla propria cella, direttamente o tramite un’altra formula."
+        "cycle": "La formula fa riferimento alla propria cella, direttamente o tramite un’altra formula.",
+        "tooComplex": "Le formule sono troppo lunghe o troppe dipendono l'una dall'altra."
       }
     }
   },
