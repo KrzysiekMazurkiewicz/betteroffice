@@ -86,8 +86,10 @@ fn open(xml: &str) -> (EditingDoc, Value) {
                     object.insert("sourceOrdinal".to_owned(), json!(*next));
                     *next += 1;
                 }
-                for child in object.values_mut() {
-                    ordinals(child, next);
+                for (key, child) in object.iter_mut() {
+                    if key != "comments" {
+                        ordinals(child, next);
+                    }
                 }
             }
             Value::Array(values) => {
@@ -352,11 +354,15 @@ fn complex_source_tables_are_rewritten_alone() {
             Some("112233"),
         )
         .unwrap();
-        model_cell(&mut model, 1)["formatting"]["shading"]["fill"] = json!({"rgb": "112233"});
+        let payload = doc.table_payload(&TableLocator::new("body", 0)).unwrap();
+        let live = serde_json::to_value(&payload["rows"]).unwrap();
+        let shaded = usize::from(live[0]["cells"][0]["tcPr"]["backgroundColor"] != "112233");
+        model_cell(&mut model, shaded)["formatting"]["shading"]["fill"] = json!({"rgb": "112233"});
         let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
-        let first = xml.find("<w:tc>").unwrap()..xml.find("DDEEFF").unwrap();
-        let first = &xml[first.start..first.start + xml[first].rfind("</w:tc>").unwrap()];
-        assert!(output.contains(first), "{output}");
+        let second = xml[..xml.find("DDEEFF").unwrap()].rfind("<w:tc>").unwrap();
+        let end = second + xml[second..].find("</w:tc>").unwrap();
+        let cells = [&xml[xml.find("<w:tc>").unwrap()..second], &xml[second..end]];
+        assert!(output.contains(cells[1 - shaded]), "{output}");
         assert!(output.contains(r#"w:fill="112233""#), "{output}");
         assert_eq!(
             warnings,
@@ -1189,7 +1195,7 @@ fn authored_span_after_grid_before_survives_lowering_and_saving() {
 }
 
 #[test]
-fn merges_with_continuation_paragraphs_use_the_base_story_fallback() {
+fn merges_with_continuation_paragraphs_keep_or_report_them() {
     for replace_row in [false, true] {
         let owners = (1..=3)
             .map(|id| table_cell(r#"<w:vMerge w:val="restart"/>"#, &paragraph(id, "abc")))
@@ -1246,7 +1252,14 @@ fn merges_with_continuation_paragraphs_use_the_base_story_fallback() {
                 .unwrap()
                 .extend(removed["content"].as_array().unwrap().iter().cloned());
         }
-        let (output, warnings) = save_with_base_fallback(&xml, &doc, model);
+        if replace_row {
+            let (output, warnings) = save_rewriting_the_table(&xml, &doc, model);
+            assert!(output.contains(r#"w:fill="112233""#), "{output}");
+            assert!(output.contains(&hidden), "{output}");
+            assert!(warnings.is_empty(), "{warnings:?}");
+            continue;
+        }
+        let (_, warnings) = save_with_base_fallback(&xml, &doc, model);
         assert_reports_dropped(&warnings, &["w:p"]);
         assert!(
             warnings[0].contains(r#""text":"hidden one""#),
@@ -1256,9 +1269,6 @@ fn merges_with_continuation_paragraphs_use_the_base_story_fallback() {
             warnings[0].contains(r#""text":"hidden two""#),
             "{warnings:?}"
         );
-        if replace_row {
-            assert!(output.contains(r#"w:fill="112233""#));
-        }
     }
 }
 
