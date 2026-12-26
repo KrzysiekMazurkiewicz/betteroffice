@@ -205,10 +205,13 @@ test('a range that starts in the table and ends behind it keeps both ends', asyn
   for (const name of ['inserting a column', 'deleting the table']) {
     const arm = await openCommandEngine([], { bodyXml: BEFORE + target + after });
     EDITS[name]!(arm, 'a0');
-    const written = documentXml(await save(arm));
+    const saved = await save(arm);
+    const written = documentXml(saved);
     expect(written.split('<w:permStart w:id="5"')).toHaveLength(2);
     expect(written.split('<w:permEnd w:id="5"/>')).toHaveLength(2);
-    if (name === 'inserting a column') between(written, BEFORE, after);
+    between(written, BEFORE, after);
+    const reopened = await openCommandEngine([], { bytes: saved });
+    expect(documentXml(await save(reopened))).toBe(written);
   }
 }, TIMEOUT);
 

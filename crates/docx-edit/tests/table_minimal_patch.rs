@@ -1945,7 +1945,7 @@ fn a_deleted_table_a_comment_reaches_out_of_uses_the_base_story_fallback() {
 }
 
 #[test]
-fn a_permission_range_that_leaves_the_table_keeps_both_ends() {
+fn a_deleted_table_leaves_the_permission_marker_that_reaches_out_of_it() {
     let start = paragraph(1, "abc").replace("<w:r ", r#"<w:permStart w:id="5"/><w:r "#);
     let end = paragraph(91, "tail").replace("</w:p>", r#"<w:permEnd w:id="5"/></w:p>"#);
     let xml = table_document(&format!("<w:tr>{}</w:tr>", table_cell("", &start)), 1)
@@ -1957,19 +1957,10 @@ fn a_permission_range_that_leaves_the_table_keeps_both_ends() {
     model["content"].as_array_mut().unwrap().remove(1);
     model["sections"][0]["contentEnd"] = json!(3);
     let (output, warnings) = save(&xml, &doc, model);
+    let table = xml.find("<w:tbl>").unwrap()..xml.find("</w:tbl>").unwrap() + "</w:tbl>".len();
     assert_eq!(
-        output.matches(r#"<w:permStart w:id="5"/>"#).count(),
-        1,
-        "{output}"
-    );
-    assert_eq!(
-        output.matches(r#"<w:permEnd w:id="5"/>"#).count(),
-        1,
-        "{output}"
-    );
-    assert!(
-        output.ends_with(&xml[xml.find("<w:tbl><w:tblPr><w:tblCaption").unwrap()..]),
-        "{output}"
+        output,
+        xml.replace(&xml[table], r#"<w:permStart w:id="5"/>"#)
     );
     assert!(warnings.is_empty(), "{warnings:?}");
 }

@@ -10,7 +10,7 @@ use crate::paragraph_identity::{
 use super::context::RecordedParagraphs;
 use super::paragraph_ids::S13TablePatch;
 use super::s13::element_span;
-use super::splice::{keeps_table_ranges, recorded_entries, xml_positions};
+use super::splice::{deleted_table, keeps_table_ranges, recorded_entries, xml_positions};
 
 type Edit = (Range<usize>, u8, String);
 
@@ -558,11 +558,12 @@ pub(super) fn patch_spans(
     )
 }
 
-/// The source ordinals of the paragraphs in each table that `patches` give other cells.
+/// The source ordinals of the paragraphs in each table that `patches` give other cells, and
+/// whether it is deleted, leaving only the permission markers that reach out of it.
 pub(super) fn patched_paragraphs(
     source: &str,
     patches: &[S13TablePatch],
-) -> Option<Vec<Range<u32>>> {
+) -> Option<Vec<(Range<u32>, bool)>> {
     if patches.iter().all(keeps_cells) {
         return Some(Vec::new());
     }
@@ -572,11 +573,11 @@ pub(super) fn patched_paragraphs(
             .iter()
             .filter(|patch| !keeps_cells(patch))
             .filter_map(|patch| {
-                tables
-                    .iter()
-                    .find(|table| table.own.contains(&patch.ordinal))
+                let table = (tables.iter()).find(|table| table.own.contains(&patch.ordinal))?;
+                let deleted =
+                    patch.after.is_null() && deleted_table(&source[table.span.clone()]).is_some();
+                Some((table.paragraphs.clone(), deleted))
             })
-            .map(|table| table.paragraphs.clone())
             .collect(),
     )
 }
@@ -934,7 +935,11 @@ pub(super) fn patch_tables(
                     vec![(old.span.clone(), 2, xml)]
                 }
             },
-            None => vec![(old.span.clone(), 2, String::new())],
+            None => vec![(
+                old.span.clone(),
+                2,
+                deleted_table(&source[old.span.clone()])?,
+            )],
         };
         rewriter
             .edits

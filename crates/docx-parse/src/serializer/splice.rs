@@ -1659,6 +1659,26 @@ pub(super) fn keeps_table_ranges(source: &str, written: &str) -> Option<bool> {
     Some(read(source)? == read(written)?)
 }
 
+/// The permission markers that take the place of the deleted `table`: those whose other end lies
+/// outside it. `None` when it holds other markup that reaches out of it.
+pub(super) fn deleted_table(table: &str) -> Option<String> {
+    let unpaired = ranges(table)?.unpaired;
+    let mut left = String::new();
+    for tag in tags(table)?.iter().filter(|tag| !tag.end) {
+        let opens = match local_name(tag.name) {
+            "permStart" => true,
+            "permEnd" => false,
+            _ => continue,
+        };
+        let id = unescaped(table, attribute(tag, "w:id")?)?;
+        if unpaired.contains_key(&("perm", id, opens)) {
+            tag.empty.then_some(())?;
+            left.push_str(&table[tag.range.clone()]);
+        }
+    }
+    keeps_table_ranges(table, &left)?.then_some(left)
+}
+
 /// Whether every permission range with an end in `paragraphs` has its other end there too.
 pub(super) fn holds_whole_permissions(paragraphs: &str) -> bool {
     ranges(paragraphs).is_some_and(|ranges| ranges.unpaired.keys().all(|end| end.0 != "perm"))
