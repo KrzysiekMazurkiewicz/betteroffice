@@ -1,5 +1,12 @@
 # @betteroffice/python-pptx
 
+## 0.5.1
+
+### Patch Changes
+
+- 5b95838: A placeholder with its own shape style is drawn with that style's fill, outline and effects, even where the slide master sets none. White titles on a colored box no longer disappear.
+- 7ace6c3: Editing a title that is too long for its box shrinks it to 90 % at most, as PowerPoint does. Before, it could shrink to 25 % with tighter lines.
+
 ## 0.5.0
 
 ### Minor Changes

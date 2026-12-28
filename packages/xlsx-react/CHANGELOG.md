@@ -1,5 +1,31 @@
 # @betteroffice/xlsx-react
 
+## 0.8.1
+
+### Patch Changes
+
+- 4407a07: In the default Excel editor, pressing Ctrl+S while the content of an open cell still loads no longer loses a digit typed meanwhile, or leaves the workbook unable to edit and save.
+- d28eb8a: Pasted text keeps its quotation marks: a formula such as `=IF(A1>0,"yes","no")` works after pasting, and lines such as `5" nail` stay in their own cells.
+- Updated dependencies [a5105d9]
+- Updated dependencies [26599e8]
+- Updated dependencies [26599e8]
+- Updated dependencies [26599e8]
+- Updated dependencies [32602b1]
+- Updated dependencies [26599e8]
+- Updated dependencies [9890ed8]
+- Updated dependencies [26599e8]
+- Updated dependencies [092d63e]
+- Updated dependencies [26599e8]
+- Updated dependencies [26599e8]
+- Updated dependencies [26599e8]
+- Updated dependencies [7f2cc82]
+- Updated dependencies [d28eb8a]
+- Updated dependencies [26599e8]
+- Updated dependencies [93148ed]
+- Updated dependencies [26599e8]
+  - @betteroffice/xlsx@0.8.1
+  - @betteroffice/xlsx-i18n@0.8.1
+
 ## 0.8.0
 
 ### Minor Changes

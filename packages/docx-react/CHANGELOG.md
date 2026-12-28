@@ -1,5 +1,29 @@
 # @betteroffice/docx-react
 
+## 0.8.1
+
+### Patch Changes
+
+- c08eef2: In a shared document, resolving, deleting and answering a comment now work while somebody else is typing. An answer keeps its text until it was added, and the editor says so when a comment action could not be done.
+- 098ceb6: The first bold or italic text in a DOCX file no longer throws the line out of place while its font loads. Text typed with bold or italic already on now loads that font too.
+- c88ab3e: A picture copied from a web page keeps its alternative text when it is pasted into a DOCX document.
+- a019540: On a line behind a table, selecting words by mouse or keys no longer takes the table along unseen. Backspace at the start of a line behind a block content control, such as a table of contents, no longer deletes the control.
+- Updated dependencies [d2a0bfd]
+- Updated dependencies [67bc0a0]
+- Updated dependencies [098ceb6]
+- Updated dependencies [2e3a28b]
+- Updated dependencies [c7d8208]
+- Updated dependencies [67bc0a0]
+- Updated dependencies [0d9e677]
+- Updated dependencies [0bb29d8]
+- Updated dependencies [d1cea51]
+- Updated dependencies [67bc0a0]
+- Updated dependencies [7116b2a]
+- Updated dependencies [c4e48f7]
+- Updated dependencies [a019540]
+  - @betteroffice/docx@0.8.1
+  - @betteroffice/docx-i18n@0.8.1
+
 ## 0.8.0
 
 ### Minor Changes

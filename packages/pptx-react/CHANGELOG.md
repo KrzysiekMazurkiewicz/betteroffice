@@ -1,5 +1,15 @@
 # @betteroffice/pptx-react
 
+## 0.8.1
+
+### Patch Changes
+
+- Updated dependencies [46db3d3]
+- Updated dependencies [5b95838]
+- Updated dependencies [7ace6c3]
+  - @betteroffice/pptx@0.8.1
+  - @betteroffice/pptx-i18n@0.8.1
+
 ## 0.8.0
 
 ### Minor Changes
