@@ -2,6 +2,8 @@
 '@betteroffice/docx': minor
 '@betteroffice/docx-react': minor
 '@betteroffice/docx-i18n': minor
+'@betteroffice/docx-native': minor
+'@betteroffice/python-docx': minor
 '@betteroffice/rust-crates': minor
 ---
 

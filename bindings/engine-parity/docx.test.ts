@@ -399,6 +399,16 @@ function layout(session: Session) {
   return { layout: session.layout_document_with_regions_json(input), fontChains };
 }
 
+// What a read of the table answers while the layout is stale and once it is current.
+function laidOutRead(session: Session, read: () => string | undefined) {
+  session.set_column_width(cellLoc(0, 0), 2000);
+  const stale = read();
+  layout(session);
+  const shown = read();
+  if (stale !== undefined || !Array.isArray(JSON.parse(shown ?? 'null'))) throw new Error(`the table was read as ${stale} then ${shown}`);
+  return { stale, shown };
+}
+
 function displayList(session: Session): string {
   const { layout: json, fontChains } = layout(session);
   return session.build_display_list_json(JSON.stringify({ ...JSON.parse(json), fontChains }));
@@ -1478,6 +1488,21 @@ const rows: Row<Docx>[] = [
   },
   { method: 'EditSession.set_column_width', mutates: true, call: ({ session: s }) => s.set_column_width(cellLoc(0, 1), 3000) },
   { method: 'EditSession.set_row_height', mutates: true, call: ({ session: s }) => s.set_row_height(cellLoc(1, 0), 400, 'atLeast') },
+  { method: 'EditSession.set_column_widths', mutates: true, call: ({ session: s }) => s.set_column_widths(TABLE_LOC, '[3000,1680]') },
+  {
+    method: 'EditSession.shown_column_widths',
+    call: ({ session: s }) => laidOutRead(s, () => s.shown_column_widths(TABLE_LOC)),
+  },
+  {
+    method: 'EditSession.equal_row_heights',
+    call: ({ session: s }) => laidOutRead(s, () => s.equal_row_heights(TABLE_LOC, 0, 1)),
+  },
+  { method: 'EditSession.style_cant_split', call: ({ session: s }) => [0, 1].map((row) => s.style_cant_split(TABLE_LOC, row)) },
+  {
+    method: 'EditSession.set_row_formats',
+    mutates: true,
+    call: ({ session: s }) => s.set_row_formats(TABLE_LOC, JSON.stringify([[0, 0, { height: { exact: 500 } }], [1, 1, { height: { atLeast: 400 }, cantSplit: true }]])),
+  },
   { method: 'EditSession.set_table_header_rows', mutates: true, call: ({ session: s }) => s.set_table_header_rows(TABLE_LOC, 1) },
   { method: 'EditSession.set_table_width', mutates: true, call: ({ session: s }) => s.set_table_width(TABLE_LOC, 5000) },
   {
