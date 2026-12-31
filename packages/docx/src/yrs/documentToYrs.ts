@@ -1279,8 +1279,8 @@ function trackedMark(
 /** Whether the session being seeded holds the fields inside tracked changes; one that others can join reads its source without them. */
 let fieldsInChanges = false;
 
-function seedsFieldInChange(child: { type: string }): boolean {
-  return fieldsInChanges && (child.type === 'simpleField' || child.type === 'complexField');
+function isField(child: { type: string }): boolean {
+  return child.type === 'simpleField' || child.type === 'complexField';
 }
 
 function trackedToUnits(
@@ -1304,7 +1304,7 @@ function trackedToUnits(
       if (content.type !== 'deletion') opaqueSequences.push(...hyperlinkSequenceNames(child));
       const linked = hyperlinkToUnits(child, styleFormatting, styleResolver, opaqueSequences, [mark]);
       units.push(...linked);
-    } else if (inControl || child.type === 'inlineSdt' || seedsFieldInChange(child) || hasTrackedControlContent(child)) {
+    } else if (inControl || fieldsInChanges || child.type === 'inlineSdt' || hasTrackedControlContent(child)) {
       const nested = inlineContainerUnits(child, styleFormatting, styleResolver, opaqueSequences, inControl);
       const attrs = marksToYrsAttrs([mark]);
       units.push(...nested.map((unit) => ({
@@ -1802,7 +1802,9 @@ function inlineTokens(content: readonly ParagraphContent[], tokens: ParagraphTok
     ) {
       for (const child of item.content) {
         if (child.type === 'run') runTokens(child, tokens);
-        else if (seedsFieldInChange(child)) tokens.push('visible');
+        else if (!fieldsInChanges) continue;
+        else if (isField(child)) tokens.push('visible');
+        else if (child.type !== 'hyperlink' && child.type !== 'inlineSdt') inlineTokens([child as ParagraphContent], tokens);
       }
     } else if (item.type === 'mathEquation') tokens.push('visible');
   }

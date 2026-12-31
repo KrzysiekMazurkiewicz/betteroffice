@@ -2143,8 +2143,26 @@ impl StoryParts<'_> {
                 .map(|part| part.touched.clone())
                 .unwrap_or_default(),
         };
+        let xml = self.with_mark_changes(package, path, xml);
         self.report_dropped(package, path, &xml, &touched, context);
         Ok(xml)
+    }
+
+    /// `xml`, the whole write of `path`, with the tracked mark formatting its source holds.
+    fn with_mark_changes(&self, package: &Package, path: &str, xml: String) -> String {
+        let assigned = self.assignments.get(path);
+        package
+            .original_bytes(path)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .and_then(|source| {
+                super::mark_changes::carry_by_id(source, &xml, |occurrence| {
+                    assigned
+                        .and_then(|ids| ids.get(&occurrence.ordinal))
+                        .or(occurrence.para_id.as_ref())
+                        .cloned()
+                })
+            })
+            .unwrap_or(xml)
     }
 
     /// As [`Self::write`], with `keep` given the XML of a part written whole before what that
@@ -2172,6 +2190,7 @@ impl StoryParts<'_> {
                 (Some(source), Some(part)) => super::unread::keep_unedited(source, part, xml),
                 _ => xml,
             };
+            let xml = self.with_mark_changes(package, path, xml);
             if let Some(whole) = self.whole.get(path)
                 && let Some(source) = package
                     .original_bytes(path)
@@ -2219,7 +2238,7 @@ impl StoryParts<'_> {
                 return Ok(written.xml);
             }
             let xml = if written.whole {
-                keep(written.xml)
+                self.with_mark_changes(package, path, keep(written.xml))
             } else {
                 written.xml
             };
@@ -2256,7 +2275,7 @@ impl StoryParts<'_> {
                 if let (Some(source), Some(mut written)) = (source, written) {
                     super::unread::keep(source, part, &mut written, &mut xml);
                 }
-                let xml = keep(xml);
+                let xml = self.with_mark_changes(package, path, keep(xml));
                 let touched = self.edited(path, part);
                 self.report_dropped(package, path, &xml, &touched, context);
                 Ok(xml)
@@ -2293,11 +2312,12 @@ impl StoryParts<'_> {
         else {
             return;
         };
-        let from_story = if self.unplanned {
+        let mut from_story = if self.unplanned {
             super::splice::dropped_from_story(source, xml)
         } else {
             dropped_names(dropped_structure(source, xml), source, xml)
         };
+        from_story.extend(super::mark_changes::dropped(source, xml).map(str::to_owned));
         if from_story.is_empty() {
             return;
         }
@@ -2378,11 +2398,12 @@ impl StoryParts<'_> {
             }
             let was_xml = &source[was.clone()];
             let now_xml = now.map_or("", |now| &xml[now.clone()]);
-            let lost = if self.unplanned {
+            let mut lost = if self.unplanned {
                 super::splice::dropped_from_paragraph(&reported, was_xml, now_xml)
             } else {
                 super::splice::dropped_structure(was_xml, now_xml)
             };
+            lost.extend(super::mark_changes::dropped(was_xml, now_xml));
             if now.is_none() && text.is_empty() && lost == ["w:p"] {
                 inside_source.push(was);
                 continue;
@@ -2408,6 +2429,13 @@ impl StoryParts<'_> {
             .into_iter()
             .map(str::to_owned)
             .collect();
+            if paragraphs.iter().any(|lost| {
+                lost.dropped
+                    .iter()
+                    .any(|name| name == super::mark_changes::CHANGE)
+            }) {
+                dropped.push(super::mark_changes::CHANGE.to_owned());
+            }
             if touched.is_empty() {
                 dropped.extend(super::splice::dropped_outside_paragraphs(source, xml));
                 dropped.dedup();
@@ -2590,7 +2618,9 @@ impl StoryParts<'_> {
                     || legacy.detail.starts_with("key:columnBreak")
             });
         let token_prefix = source
-            .filter(|source| super::permissions::has_markers(source))
+            .filter(|source| {
+                super::permissions::has_markers(source) || super::mark_changes::has_changes(source)
+            })
             .map(super::permissions::token_prefix);
         let is_document = part.part == "word/document.xml";
         let unpatched: Vec<u32> = part
@@ -4997,20 +5027,7 @@ impl<'a> SelectiveParagraphIndex<'a> {
     }
 
     fn tracked(&mut self, content: &[InlineNode]) -> Option<()> {
-        for item in content {
-            match item {
-                _ if self.in_control => self.inline(item)?,
-                InlineNode::SimpleField(_) | InlineNode::ComplexField(_) => self.inline(item)?,
-                InlineNode::Run(run) => self.run(run)?,
-                InlineNode::Hyperlink(link) => self.hyperlink(link)?,
-                InlineNode::InlineSdt(_) => self.inline(item)?,
-                InlineNode::Tracked(_) if item.has_tracked_control(false, true) => {
-                    self.inline(item)?
-                }
-                _ => {}
-            }
-        }
-        Some(())
+        content.iter().try_for_each(|item| self.inline(item))
     }
 
     fn inline(&mut self, node: &InlineNode) -> Option<()> {
