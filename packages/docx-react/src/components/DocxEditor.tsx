@@ -367,6 +367,11 @@ export interface DocxEditorBaseProps extends DocxEditorPluginProps {
    */
   previewFirstPage?: boolean;
   /**
+   * The exact name of the localized Normal style in documents from a localized Word, such as `Normalny`. The
+   * built-in Normal style takes over its font size when a `file` opens. Off by default.
+   */
+  localizedNormalName?: string;
+  /**
    * Scripts whose bundled fallback face loads whole in the background once the document is open, so text typed in
    * them later draws without waiting for its outlines, e.g. `['cjk-kr']`. The face is registered even when the
    * document has no such text yet, so opening it also waits for the face's first slices (about 440 KB for Korean);
@@ -1054,6 +1059,7 @@ const LegacyDocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Leg
     showTableGridlines,
     readOnly: readOnlyProp = false,
     previewFirstPage = false,
+    localizedNormalName,
     allowHostProposals = false,
     showHostProposalsInSidebar = false,
     disableFindReplaceShortcuts = false,
@@ -1495,6 +1501,7 @@ const LegacyDocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Leg
     },
     {
       previewFirstPage,
+      localizedNormalName,
       heldEngine: canvasRenderer.layoutEngine,
       shownEngine: canvasRenderer.presentedEngine,
       workerOpen: workerOpen
