@@ -814,15 +814,15 @@ fn parse_paragraph_contents(
                             ParagraphContent::Inline(
                                 node @ (InlineNode::Run(_)
                                 | InlineNode::Hyperlink(_)
-                                | InlineNode::InlineSdt(_)),
+                                | InlineNode::InlineSdt(_)
+                                | InlineNode::Math(_)),
                             ) => Some(node),
                             ParagraphContent::Inline(
                                 node @ (InlineNode::SimpleField(_) | InlineNode::ComplexField(_)),
                             ) => (budget.reads_fields_in_changes() && fields.is_empty())
                                 .then_some(node),
                             ParagraphContent::Tracked(change) => {
-                                let node = InlineNode::Tracked(Box::new(change));
-                                node.has_tracked_control(false, true).then_some(node)
+                                Some(InlineNode::Tracked(Box::new(change)))
                             }
                             _ => None,
                         })
