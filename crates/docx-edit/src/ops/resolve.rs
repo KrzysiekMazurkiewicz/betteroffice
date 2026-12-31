@@ -338,9 +338,13 @@ impl TrackedBreaks {
         let records = provenance.by_story.get(story_id).into_iter();
         records
             .flat_map(|(records, _)| records)
-            .filter_map(|index| {
+            .flat_map(|index| {
                 let record = &provenance.inline[*index];
-                let revision = record.follows.as_ref()?;
+                let outer = record.within.as_ref().filter(|_| !record.in_control);
+                let changes = record.follows.iter().chain(outer);
+                changes.map(move |revision| (record, revision))
+            })
+            .filter_map(|(record, revision)| {
                 let moved = matches!(revision.kind, RevisionKind::MoveFrom | RevisionKind::MoveTo);
                 let deletion = matches!(
                     revision.kind,
