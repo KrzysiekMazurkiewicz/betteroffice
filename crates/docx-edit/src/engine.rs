@@ -3508,37 +3508,44 @@ pub enum LaidOutTable<T> {
     Known(T),
 }
 
-/// Reads the measured table named `id` in `block`, at any depth of nesting. `read` also gets
-/// the width inside the cell the table is in, if any.
+/// Reads the measured table named `id` in `block`, measured at `width`, at any depth of nesting.
+/// `read` also gets whether the table is in a cell and the width it is measured at.
 fn find_measured_table<T>(
     block: &LayoutBlock,
     extent: &BlockExtent,
     id: &BlockId,
-    room: Option<f64>,
-    read: &impl Fn(&docx_layout::types::TableBlock, &docx_layout::types::TableExtent, Option<f64>) -> T,
+    nested: bool,
+    width: f64,
+    read: &impl Fn(&docx_layout::types::TableBlock, &docx_layout::types::TableExtent, bool, f64) -> T,
 ) -> Option<T> {
     let (LayoutBlock::Table(table), BlockExtent::Table(extent)) = (block, extent) else {
         return None;
     };
     if table.id == *id {
-        return Some(read(table, extent, room));
+        return Some(read(table, extent, nested, width));
     }
     table
         .rows
         .iter()
         .zip(&extent.rows)
-        .find_map(|(row, extent)| {
+        .enumerate()
+        .find_map(|(index, (row, extent))| {
             row.cells
                 .iter()
                 .zip(&extent.cells)
                 .find_map(|(cell, extent)| {
-                    let padding = cell.padding.as_ref();
-                    let room = extent.width - padding.map_or(0.0, |sides| sides.left + sides.right);
+                    let width = docx_layout::measure_blocks::cell_blocks_width(
+                        table,
+                        index,
+                        cell,
+                        extent.width,
+                        width,
+                    );
                     cell.blocks
                         .iter()
                         .zip(&extent.blocks)
                         .find_map(|(block, extent)| {
-                            find_measured_table(block, extent, id, Some(room), read)
+                            find_measured_table(block, extent, id, true, width, read)
                         })
                 })
         })
@@ -9548,9 +9555,10 @@ impl EngineSession {
                     &entry.block,
                     &entry.measure,
                     &id,
-                    None,
-                    &|table, extent, room| {
-                        fitted_grid(table, extent, room.unwrap_or(*width), &regions.measurement)
+                    false,
+                    *width,
+                    &|table, extent, _, width| {
+                        fitted_grid(table, extent, width, &regions.measurement)
                     },
                 )
             })
@@ -9566,13 +9574,13 @@ impl EngineSession {
         first: u32,
         last: u32,
     ) -> Result<LaidOutTable<Vec<(u32, crate::RowHeight, f64)>>, String> {
-        self.read_laid_out_table(table, |table, extent, room| {
+        self.read_laid_out_table(table, |table, extent, nested| {
             docx_layout::measure_blocks::equal_row_heights(
                 table,
                 extent,
                 first as usize,
                 last as usize,
-                room.is_some(),
+                nested,
             )
             .into_iter()
             .map(|row| {
@@ -9610,11 +9618,7 @@ impl EngineSession {
     fn read_laid_out_table<T>(
         &self,
         table: &crate::TableLocator,
-        read: impl Fn(
-            &docx_layout::types::TableBlock,
-            &docx_layout::types::TableExtent,
-            Option<f64>,
-        ) -> T,
+        read: impl Fn(&docx_layout::types::TableBlock, &docx_layout::types::TableExtent, bool) -> T,
     ) -> Result<LaidOutTable<T>, String> {
         let pagination = self.pagination.borrow();
         let provisional = self
@@ -9636,10 +9640,20 @@ impl EngineSession {
             return Ok(LaidOutTable::Unknown);
         };
         let id = BlockId::Str(format!("{}:table:{story}", table.story));
+        let find = |block: &LayoutBlock, extent: &BlockExtent| {
+            find_measured_table(
+                block,
+                extent,
+                &id,
+                false,
+                0.0,
+                &|table, extent, nested, _| read(table, extent, nested),
+            )
+        };
         let measured = |blocks: &[MeasuredBlock]| {
-            blocks.iter().find_map(|entry| {
-                find_measured_table(&entry.block, &entry.measure, &id, None, &read)
-            })
+            blocks
+                .iter()
+                .find_map(|entry| find(&entry.block, &entry.measure))
         };
         let found = measured(&input.measured)
             .or_else(|| {
@@ -9656,9 +9670,7 @@ impl EngineSession {
                     note.blocks
                         .iter()
                         .zip(&note.measures)
-                        .find_map(|(block, extent)| {
-                            find_measured_table(block, extent, &id, None, &read)
-                        })
+                        .find_map(|(block, extent)| find(block, extent))
                 })
             });
         Ok(found.map_or(LaidOutTable::Unknown, LaidOutTable::Known))
