@@ -97,6 +97,10 @@ export interface DocxCommandTableContext {
   /** The selected cells, when more than one is selected. */
   cells?: YrsTableRange;
   canSplitCell: boolean;
+  /** How many leading rows repeat on every page. */
+  headerRows?: number;
+  /** The first and last selected row, including all of every merged cell the selection touches. */
+  selectedRows?: { first: number; last: number };
   rowSpan?: number;
   columnSpan?: number;
   justification?: string;
@@ -108,6 +112,8 @@ export interface DocxCommandTableContext {
   columnWidth?: number;
   cellBorderColor?: ColorValue;
   cellBackgroundColor?: string;
+  /** Which diagonals the cell holding the caret draws: `down` from its top left corner, `up` from its bottom left. */
+  cellDiagonals?: { down: boolean; up: boolean };
 }
 
 export type DocxEffectiveFormatting = Pick<
@@ -394,6 +400,10 @@ export interface DocxCommandPayloads {
   toggleList: DocxSelectionIntent & { kind: 'bullet' | 'numbered' };
   changeIndent: DocxSelectionIntent & { direction: 'increase' | 'decrease'; preserveNumbering?: boolean };
   insertImage: DocxSelectionIntent & { image: Readonly<Record<string, unknown>> };
+  /** Adds an empty footnote at the end of the selection and puts the caret in it. */
+  insertFootnote: DocxSelectionIntent;
+  /** Removes the footnote the caret is in, or whose reference it touches. */
+  deleteFootnote: DocxSelectionIntent;
   insertTable: DocxSelectionIntent & { rows: number; columns: number };
   insertTableRow: DocxSelectionIntent & { side: 'above' | 'below' };
   insertTableColumn: DocxSelectionIntent & { side: 'left' | 'right' };
@@ -404,6 +414,8 @@ export interface DocxCommandPayloads {
   splitTableCell: DocxSelectionIntent & { rows: number; columns: number };
   setTableCellShading: DocxSelectionIntent & { color: string | null };
   setTableBorders: DocxSelectionIntent & { borders: YrsCellBorders };
+  /** Repeats the first `count` rows of the selected table on every page. */
+  setTableHeaderRows: DocxSelectionIntent & { count: number };
   /**
    * `rows` and `columnWidth` change the selected rows and columns. `equalRows` and the width `equal`
    * even out the selected rows or columns, or all of them when only one is selected. `equalRows` needs

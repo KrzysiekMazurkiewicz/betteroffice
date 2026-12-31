@@ -2,11 +2,12 @@
 // Regenerate: bun scripts/api-surface.ts --write docx
 import type { YrsCellLoc, YrsLoc, YrsTableLoc, YrsTableRange } from './index';
 import type { DocxCommandIntent, DocxCommandSelection, DocxRowFormat, DocxWorkerCommandEngine, DocxWorkerCommandState } from './residentCommandProtocol';
-export type TableCommandKind = 'insertTableRow' | 'insertTableColumn' | 'deleteTableRow' | 'deleteTableColumn' | 'deleteTable' | 'mergeTableCells' | 'splitTableCell' | 'setTableCellShading' | 'setTableBorders' | 'setTableProperties';
+export type TableCommandKind = 'insertTableRow' | 'insertTableColumn' | 'deleteTableRow' | 'deleteTableColumn' | 'deleteTable' | 'mergeTableCells' | 'splitTableCell' | 'setTableCellShading' | 'setTableBorders' | 'setTableProperties' | 'setTableHeaderRows';
 export type TableCommandIntent = Extract<DocxCommandIntent, {
     kind: TableCommandKind;
 }>;
 export declare const MIN_COLUMN_TWIPS = 300;
+/** Word's largest row height and column width, 22 inches. */
 export declare const MAX_TABLE_TWIPS = 31680;
 export interface DocxTableCommandTarget {
     /** Width of every laid-out column once the command is applied. */

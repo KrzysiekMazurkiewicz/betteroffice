@@ -6,6 +6,7 @@ import { commandSelectionRange } from './residentCommandAnchors';
 import { resolveLiveCell as resolveTableCell } from './residentCommandTableSelection';
 import { resolveTableTarget } from './residentCommandTables';
 import { resolveResidentObject } from './residentObjectGeometry';
+import { withWatermarkPaint, withoutWatermarkPaint } from '../docx/layoutWatermarks';
 import { getDocumentWatermark, setDocumentWatermark } from '../docx/watermarkApi';
 import { updateFinalSectionProperties, resolvedFinalSectionProperties } from '../editor/finalSection';
 
@@ -44,14 +45,15 @@ export function packageMetadata(document: Document): ResidentPackageMetadata {
       sections: pkg.document.sections?.map(section => ({ ...section, content: [] })),
       finalSectionProperties: pkg.document.finalSectionProperties,
     },
-    headers: pkg.headers ? [...pkg.headers].map(([id, value]) => [id, { ...value, content: [] }]) : undefined,
+    headers: pkg.headers ? [...pkg.headers].map(([id, value]) => [id, { ...withoutWatermarkPaint(value), content: [] }]) : undefined,
     footers: pkg.footers ? [...pkg.footers].map(([id, value]) => [id, { ...value, content: [] }]) : undefined,
     relationships: pkg.relationships ? [...pkg.relationships] : undefined,
   };
 }
 
 export function withPackageMetadata(document: Document, metadata: ResidentPackageMetadata): Document {
-  const headers = metadata.headers?.map(([id, value]): [string, HeaderFooter] => {
+  const headers = metadata.headers?.map(([id, stored]): [string, HeaderFooter] => {
+    const value = withWatermarkPaint(stored, document.package.headers?.get(id));
     const watermark = value.watermark;
     if (watermark?.kind !== 'picture' || !watermark.data || watermark.data instanceof Uint8Array) return [id, value];
     return [id, { ...value, watermark: { ...watermark, data: Uint8Array.from(Object.values(watermark.data)) } }];
