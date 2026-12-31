@@ -6,4 +6,4 @@
 '@betteroffice/rust-crates': minor
 ---
 
-"Auto-fit to contents" in the table menu now fits the columns of the current table to what its cells hold, within the text width, and saves automatic table and cell widths.
+"Auto-fit to contents" in the table menu now fits the columns of the current table to what its cells hold, within the text width, and saves automatic table and cell widths. Turned text no longer widens automatic columns by its length.
