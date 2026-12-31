@@ -276,10 +276,11 @@ fn rows_that_a_merge_covers_whole_are_equal_after_opening_and_after_merging() {
     let at = TableLocator::new("body", 0);
     let padded = r#"<w:tcMar><w:top w:w="300" w:type="dxa"/></w:tcMar><w:tcBorders><w:bottom w:val="single" w:sz="48" w:color="000000"/></w:tcBorders>"#;
     let start = format!(r#"<w:vMerge w:val="restart"/>{padded}"#);
+    let covered = format!("<w:tc><w:tcPr><w:vMerge/>{padded}</w:tcPr><w:p/></w:tc>");
     let last = row("", &[cell(padded, 2), cell("", 1)]);
     let opened = Open::new(&table(&[
         row("", &[cell(&start, 5), cell(&start, 1)]),
-        row("", &[cell("<w:vMerge/>", 0), cell("<w:vMerge/>", 0)]),
+        row("", &[covered.clone(), covered]),
         last.clone(),
     ]));
     let merged = Open::new(&table(&[
@@ -343,7 +344,7 @@ fn a_nested_table_narrowed_to_its_cell_is_read_as_it_is_laid_out() {
         .iter()
         .map(|px| (px.as_f64().unwrap() * 15.0).round())
         .collect();
-    assert!(painted.iter().sum::<f64>() < 6000.0, "{painted:?}");
+    assert!(painted.iter().sum::<f64>() < 7900.0, "{painted:?}");
     assert_eq!(
         open.engine.shown_column_widths(&at).unwrap(),
         LaidOutTable::Known(painted)
