@@ -5375,6 +5375,46 @@ mod tests {
     }
 
     #[test]
+    fn header_rows_and_row_formats_keep_what_the_other_wrote() {
+        let table = TableLocator::new("body", 0);
+        let format: RowFormat = serde_json::from_value(
+            serde_json::json!({"height": {"exact": 500}, "cantSplit": true}),
+        )
+        .unwrap();
+        for header_first in [true, false] {
+            let doc = seed_table();
+            let header = |count| doc.set_table_header_rows(&direct(), &table, count).unwrap();
+            let rows = |format: &RowFormat| {
+                doc.set_row_formats(&direct(), &table, &[(0, 0, format.clone())])
+                    .unwrap()
+            };
+            if header_first {
+                header(1);
+                rows(&format);
+            } else {
+                rows(&format);
+                header(1);
+            }
+            let row = |doc: &EditingDoc| table_value(doc).2[0]["trPr"].clone();
+            let both = row(&doc);
+            assert_eq!(both["isHeader"], true);
+            assert_eq!(both["height"].as_f64(), Some(500.0));
+            assert_eq!(both["heightRule"], "exact");
+            assert_eq!(both["_originalFormatting"]["cantSplit"], true);
+            header(0);
+            let sized = row(&doc);
+            assert_eq!(sized["isHeader"], false);
+            assert_eq!(sized["height"].as_f64(), Some(500.0));
+            assert_eq!(sized["_originalFormatting"]["cantSplit"], true);
+            header(1);
+            rows(&serde_json::from_value(serde_json::json!({"height": "auto"})).unwrap());
+            let automatic = row(&doc);
+            assert_eq!(automatic["isHeader"], true);
+            assert!(automatic.get("height").is_none());
+        }
+    }
+
+    #[test]
     fn set_table_header_rows_keeps_a_colleagues_table_properties() {
         let baseline = seed_table();
         let state = baseline.encode_state_as_update_v1();

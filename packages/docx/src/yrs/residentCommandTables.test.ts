@@ -753,6 +753,25 @@ test('row_height_and_page_splitting_survive_a_save', async () => {
   expect(rows[1]).toMatch(/<w:trHeight (?=[^>]*w:val="567")(?=[^>]*w:hRule="exact")/);
 }, TIMEOUT);
 
+test('a_header_row_and_its_size_are_saved_together_whichever_comes_first', async () => {
+  const header = (count: number) => ['setTableHeaderRows', { count }] as const;
+  const size = (patch: Record<string, unknown>) => ['setTableProperties', { op: 'rows', patch }] as const;
+  const sized = size({ height: { exact: 567 }, cantSplit: true });
+  const all = '<w:trPr><w:cantSplit/><w:tblHeader/><w:trHeight w:val="567" w:hRule="exact"/></w:trPr>';
+  for (const [commands, expected] of [
+    [[header(1), sized], all],
+    [[sized, header(1)], all],
+    [[header(1), sized, header(0)], all.replace('<w:tblHeader/>', '')],
+    [[sized, header(1), size({ height: 'auto', cantSplit: false })], '<w:trPr><w:tblHeader/></w:trPr>'],
+  ] as const) {
+    const arm = await inCell();
+    for (const [kind, extra] of commands) expect(execute(arm, tableCommand(arm, kind, extra)).status).toBe('applied');
+    const saved = await arm.engine.save(arm.bytes.slice(), arm.hostJson ?? '', undefined, [], { full: false });
+    const out = new TextDecoder().decode(unzipContainer(new Uint8Array(saved))['word/document.xml']);
+    expect(out.match(/<w:trPr>.*?<\/w:trPr>/gs)).toEqual([expected]);
+  }
+}, TIMEOUT);
+
 const stylesXml = (properties: string) => '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
   '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>' +
   `<w:style w:type="table" w:styleId="Base"><w:name w:val="Base"/>${properties}</w:style>` +

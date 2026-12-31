@@ -1,7 +1,8 @@
 //! Rows made equal are painted equally high, whatever padding, borders and height rule each has.
 
 use docx_edit::{
-    EditCtx, EngineSession, LaidOutTable, RowFormat, RowHeight, TableLocator, seed_from_docx,
+    CellLoc, EditCtx, EngineSession, LaidOutTable, RowFormat, RowHeight, TableLocator, TableRange,
+    seed_from_docx,
 };
 use serde_json::{Value, json};
 
@@ -268,6 +269,89 @@ fn rows_of_a_nested_table_are_measured_in_their_cell() {
     let tallest = nested(&open)[1];
     open.equal(&TableLocator::new("body:t0:r0c0", 0), 0, 1);
     assert_equal(&nested(&open), tallest);
+}
+
+#[test]
+fn rows_that_a_merge_covers_whole_are_equal_after_opening_and_after_merging() {
+    let at = TableLocator::new("body", 0);
+    let padded = r#"<w:tcMar><w:top w:w="300" w:type="dxa"/></w:tcMar><w:tcBorders><w:bottom w:val="single" w:sz="48" w:color="000000"/></w:tcBorders>"#;
+    let start = format!(r#"<w:vMerge w:val="restart"/>{padded}"#);
+    let last = row("", &[cell(padded, 2), cell("", 1)]);
+    let opened = Open::new(&table(&[
+        row("", &[cell(&start, 5), cell(&start, 1)]),
+        row("", &[cell("<w:vMerge/>", 0), cell("<w:vMerge/>", 0)]),
+        last.clone(),
+    ]));
+    let merged = Open::new(&table(&[
+        row("", &[cell(padded, 5), cell(padded, 1)]),
+        row("", &[cell("", 0), cell("", 0)]),
+        last,
+    ]));
+    for column in [0, 1] {
+        let place = |row| CellLoc::new("body", 0, row, column);
+        merged
+            .engine
+            .doc()
+            .merge_cells(
+                &EditCtx::local("", ""),
+                &TableRange::new(place(0), place(1)),
+            )
+            .unwrap();
+    }
+    merged.lay_out();
+    for open in [opened, merged] {
+        let measured = open.measured();
+        assert!(
+            measured["rows"][1]["cells"].as_array().unwrap().is_empty(),
+            "{measured}"
+        );
+        let tallest = heights(&measured).into_iter().fold(0.0, f64::max);
+        let stored = open.equal(&at, 0, 2);
+        assert_eq!(
+            stored.iter().map(|(row, _)| *row).collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+        assert_equal(&heights(&open.measured()), tallest);
+        assert_eq!(open.equal(&at, 0, 2), stored);
+        assert_equal(&heights(&open.measured()), tallest);
+    }
+}
+
+#[test]
+fn a_nested_table_narrowed_to_its_cell_is_read_as_it_is_laid_out() {
+    let text = |words: &str| {
+        format!(
+            "<w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr><w:p><w:r><w:t>{words}</w:t></w:r></w:p></w:tc>"
+        )
+    };
+    let words = "words that wrap ".repeat(6);
+    let inner = format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="8000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid>{}{}</w:tbl>"#,
+        row("", &[text("one"), text("two")]),
+        row("", &[text(&words), text("two")]),
+    );
+    let outer = format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>{inner}<w:p/></w:tc><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>"#
+    );
+    let open = Open::new(&outer);
+    let at = TableLocator::new("body:t0:r0c0", 0);
+    let nested = |open: &Open| open.measured()["rows"][0]["cells"][0]["blocks"][0].clone();
+    let before = nested(&open);
+    let painted: Vec<f64> = before["columnWidths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|px| (px.as_f64().unwrap() * 15.0).round())
+        .collect();
+    assert!(painted.iter().sum::<f64>() < 6000.0, "{painted:?}");
+    assert_eq!(
+        open.engine.shown_column_widths(&at).unwrap(),
+        LaidOutTable::Known(painted)
+    );
+    let tallest = heights(&before)[1];
+    assert!(tallest > heights(&before)[0] + 1.0);
+    open.equal(&at, 0, 1);
+    assert_equal(&heights(&nested(&open)), tallest);
 }
 
 #[test]
