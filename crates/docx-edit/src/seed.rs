@@ -4972,6 +4972,20 @@ fn tracked_to_units(
     )
 }
 
+/// Whether a tracked change seeds `child`, which is no run, link or field.
+fn tracked_walks_child(child: &Value) -> bool {
+    string(field(Some(child), "type")) == Some("inlineSdt")
+        || has_tracked_control(child, false, true)
+        || docx_parse::xml::reads_fields_in_changes() && is_equation_or_change(child)
+}
+
+fn is_equation_or_change(child: &Value) -> bool {
+    matches!(
+        string(field(Some(child), "type")),
+        Some("mathEquation" | "insertion" | "deletion" | "moveFrom" | "moveTo")
+    )
+}
+
 fn tracked_to_units_in_control(
     content: &Value,
     style_formatting: Option<&Value>,
@@ -5014,14 +5028,7 @@ fn tracked_to_units_in_control(
                 opaque_sequences,
             );
             units.extend(linked);
-        } else if in_control
-            || matches!(
-                string(field(Some(child), "type")),
-                Some("simpleField" | "complexField")
-            )
-            || string(field(Some(child), "type")) == Some("inlineSdt")
-            || has_tracked_control(child, false, true)
-        {
+        } else if in_control || is_field(child) || tracked_walks_child(child) {
             let inherited = marks_to_attrs(std::slice::from_ref(&marker));
             for mut unit in inline_container_units(
                 child,
@@ -5754,6 +5761,8 @@ struct FlowBreak {
     control_offset: Option<Vec<u32>>,
     /// The change of the unit beside it, where nobody can tell the two apart.
     neighbour: Option<Revision>,
+    /// The change around `revision`.
+    within: Option<Revision>,
 }
 
 fn break_kind(content: &Value) -> Option<BreakType> {
@@ -5839,7 +5848,7 @@ fn settle_break_changes(context: &mut LoweringContext) {
         InlineSource::Break {
             revision: Some(revision),
             ..
-        } if !record.in_control => Some(revision.clone()),
+        } => Some(revision.clone()),
         _ => None,
     };
     let key = |revision: Revision| {
@@ -5925,6 +5934,7 @@ fn run_breaks(
                 revision: revision.cloned(),
                 control_offset: None,
                 neighbour: None,
+                within: None,
             }),
             None => offset += run_content_unit_count(content),
         }
@@ -6130,10 +6140,7 @@ fn content_breaks(
                     );
                 } else if is_field(child) {
                     offset += 1;
-                } else if in_control
-                    || string(field(Some(child), "type")) == Some("inlineSdt")
-                    || has_tracked_control(child, false, true)
-                {
+                } else if in_control || tracked_walks_child(child) {
                     let first = output.len();
                     content_breaks(
                         child,
@@ -6147,6 +6154,8 @@ fn content_breaks(
                     for found in &mut output[first..] {
                         if found.revision.is_none() {
                             found.revision = Some(revision.clone());
+                        } else if found.within.is_none() {
+                            found.within = Some(revision.clone());
                         }
                     }
                     offset += inline_container_units(
@@ -6553,10 +6562,13 @@ fn inline_tokens(content: &[Value], tokens: &mut Vec<&'static str>) {
             "inlineSdt" => inline_tokens(array(field(Some(item), "content")), tokens),
             "insertion" | "deletion" | "moveFrom" | "moveTo" => {
                 for child in array(field(Some(item), "content")) {
-                    if docx_parse::xml::reads_fields_in_changes() && is_field(child) {
+                    let alone = docx_parse::xml::reads_fields_in_changes();
+                    if alone && is_field(child) {
                         tokens.push("visible");
-                    } else if string(field(Some(child), "type")) == Some("run") {
-                        run_tokens(child, tokens);
+                    } else if string(field(Some(child), "type")) == Some("run")
+                        || alone && is_equation_or_change(child)
+                    {
+                        inline_tokens(std::slice::from_ref(child), tokens);
                     }
                 }
             }
@@ -8321,6 +8333,7 @@ fn record_breaks(
             },
             witness,
             follows: found.neighbour,
+            within: found.within,
         });
     }
 }
@@ -8491,6 +8504,7 @@ fn visit_story(
                         },
                         witness: Witness::Invisible,
                         follows: None,
+                        within: None,
                     });
                 }
                 let source_para_id = string(field(Some(block), "paraId"))
