@@ -6,6 +6,7 @@ import { cellSelectionContainsCaret } from './cellSelectionFormatting';
 import { readCellSelection, resolveLiveCell } from './residentCommandTableSelection';
 import { leadingHeaderRows, selectedTableRows, tableAnchors, type TablePayload } from './storyPlainText';
 import type { CellMargins } from '../types/formatting';
+import { cellFormula } from './tableFormulaCommand';
 import type {
   DocxCellMargins,
   DocxCommandSelection,
@@ -136,6 +137,7 @@ function tableContext(engine: DocxWorkerCommandEngine, story: string): DocxComma
   const focusedCell = anchors.find((entry) => entry.row <= focused.row && focused.row < entry.row + entry.rowspan &&
     entry.column <= focused.column && focused.column < entry.column + entry.colspan);
   if (!focusedCell) return null;
+  const formula = cellFormula(engine, focusedCell.story);
   const properties = payload.rows.flatMap((row) => row.cells ?? []).find((entry) => entry.story === focusedCell.story)?.tcPr;
   const borders = properties?.borders;
   let cellBorderColor: DocxCommandTableContext['cellBorderColor'];
@@ -206,6 +208,7 @@ function tableContext(engine: DocxWorkerCommandEngine, story: string): DocxComma
     ...(verticalAlign === 'top' || verticalAlign === 'center' || verticalAlign === 'bottom' ? { cellVerticalAlign: verticalAlign } : {}),
     ...(typeof properties?.textDirection === 'string' ? { cellTextDirection: properties.textDirection } : {}),
     cellDiagonals: { down: draws('tl2br'), up: draws('tr2bl') },
+    ...(formula ? { cellFormula: formula } : {}),
   };
 }
 
