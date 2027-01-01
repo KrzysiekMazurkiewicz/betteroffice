@@ -370,6 +370,16 @@
       "allowRowBreak": "允许跨页断行",
       "columnWidth": "列宽"
     },
+    "tableConversion": {
+      "toText": "将表格转换为文本",
+      "separator": "分隔符",
+      "paragraph": "段落标记",
+      "tab": "制表符",
+      "semicolon": "分号",
+      "other": "其他字符",
+      "character": "字符",
+      "nestedTables": "同时转换单元格内的表格"
+    },
     "tableSort": {
       "title": "表格排序",
       "sortBy": "主要关键字",
@@ -733,6 +743,7 @@
     "distributeRows": "平均分布各行",
     "distributeColumns": "平均分布各列",
     "autoFit": "根据内容自动调整",
+    "convertToText": "转换为文本...",
     "tableProperties": "表格属性...",
     "tableAlignment": "表格对齐方式",
     "alignTableLeft": "表格左对齐",
@@ -921,6 +932,8 @@
       "lastColumn": "表格至少需要一列。",
       "mergedCells": "表格中有合并的单元格。请先将其拆分。",
       "pendingRevisions": "表格中有修订。请先接受或拒绝这些修订。",
+      "tableContentNotKept": "表格包含文本无法保留的内容，例如后面没有段落的内容控件。",
+      "listItemNotKept": "某个列表项会丢失编号或项目符号。请选择段落标记作为分隔符。",
       "tooFewRows": "除标题外，至少需要两行才能排序。",
       "rangeAcrossRows": "书签、批注、域或编辑权限跨越多行。",
       "notANumber": "某些值无法识别为数字。",
