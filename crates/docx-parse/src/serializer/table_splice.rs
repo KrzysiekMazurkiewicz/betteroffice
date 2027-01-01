@@ -53,7 +53,7 @@ fn named(xml: &str, name: &str) -> Option<Vec<Range<usize>>> {
     )
 }
 
-fn patch_child(
+pub(super) fn patch_child(
     xml: &str,
     name: &str,
     replacement: Option<&str>,
@@ -180,7 +180,7 @@ fn cover_insertions(
     Some(())
 }
 
-fn table_rank(name: &str) -> usize {
+pub(super) fn table_rank(name: &str) -> usize {
     [
         "w:tblStyle",
         "w:tblpPr",

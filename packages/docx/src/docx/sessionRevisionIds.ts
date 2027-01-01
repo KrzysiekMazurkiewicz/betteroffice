@@ -37,10 +37,20 @@ export function markCopiedRevisionInfos(tree: unknown, copy: unknown): void {
   }
 }
 
+const copiedGridChanges = new WeakSet<object>();
+
+/** Notes that the source XML in `table.gridChange` is a copy: the save gives its change an id of its own. @internal */
+export function markCopiedGridChange(table: { gridChange?: string }): void {
+  copiedGridChanges.add(table);
+  marked = true;
+}
+
 interface Site {
   holder: Record<string | number, unknown>;
   key: string | number;
-  info: { id: unknown };
+  /** The placeholder that all sites of one revision share. */
+  placeholder: unknown;
+  write(id: number): unknown;
 }
 
 /**
@@ -67,7 +77,7 @@ export function withSessionRevisionIds<T>(tree: object, write: () => T): T {
     }
     if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value)) return;
     if (sessionInfos.has(value)) {
-      sites.push({ holder, key, info: value as Site['info'] });
+      sites.push({ holder, key, placeholder: (value as { id?: unknown }).id, write: (id) => ({ ...value, id }) });
       return;
     }
     if (Array.isArray(value)) {
@@ -75,6 +85,11 @@ export function withSessionRevisionIds<T>(tree: object, write: () => T): T {
       return;
     }
     const record = value as Record<string, unknown>;
+    if (copiedGridChanges.has(value)) {
+      const change = String(record.gridChange);
+      const write = (id: number) => change.replace(/ w:id="[^"]*"/, ` w:id="${id}"`);
+      sites.push({ holder: record, key: 'gridChange', placeholder: value, write });
+    }
     if (typeof record.author === 'string') {
       const comment = Array.isArray(record.content);
       note(record.id, !comment);
@@ -89,18 +104,19 @@ export function withSessionRevisionIds<T>(tree: object, write: () => T): T {
   if (sites.length === 0) return write();
   let next = max;
   const ids = new Map<unknown, number>();
-  for (const { info } of sites) {
-    if (ids.has(info.id)) continue;
+  for (const { placeholder } of sites) {
+    if (ids.has(placeholder)) continue;
     do {
       next = next + 1 < MAX_ID ? next + 1 : 1;
       if (next === max) throw new RangeError('no Word revision ids left in range');
     } while (used.has(next));
-    ids.set(info.id, next);
+    ids.set(placeholder, next);
   }
-  for (const site of sites) site.holder[site.key] = { ...site.info, id: ids.get(site.info.id) };
+  const placeholders = sites.map(({ holder, key }) => holder[key]);
+  for (const site of sites) site.holder[site.key] = site.write(ids.get(site.placeholder)!);
   try {
     return write();
   } finally {
-    for (const site of sites) site.holder[site.key] = site.info;
+    sites.forEach(({ holder, key }, index) => { holder[key] = placeholders[index]; });
   }
 }
