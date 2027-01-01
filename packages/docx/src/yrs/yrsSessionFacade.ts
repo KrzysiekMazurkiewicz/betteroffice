@@ -4,6 +4,7 @@ import { DocxSectionError, type SectionInfo } from './sections';
 import { formattingFailure } from './formattingError';
 import { PARAGRAPH_PATCH_WRITER_VERSION, paragraphPatchWriterVersionWire } from '../docx/parseWasm';
 import { normalizeSeedError } from './documentToYrs';
+import { isBlankCell } from './tableRowSpans';
 import { readRetainedLayoutMeta } from './layoutMeta';
 import type {
   YrsChangeTarget,
@@ -64,6 +65,7 @@ import type {
 import { decodeS9Envelope, decodeS9EnvelopeValue } from '../docx/rustParseFacade';
 import { decodeEncodedSelection } from './encodedSelection';
 import type { CollaborationTextInsertion, CollaborationUpdateOrigin } from '../collaboration/types';
+import { shapeJson, type DocxShapeProperties } from './shapeDraft';
 import type { DocxListStoriesResult } from './stories';
 import type {
   DocxEditRefusal,
@@ -1039,6 +1041,12 @@ export function wrapSession(
       recordYrsSelectionCause(facade);
     },
     cellSelection: () => JSON.parse(session.cell_selection()) as YrsTableRange | null,
+    clearCellSelection: () => {
+      const at = session.clear_cell_selection();
+      cachedSelection = undefined;
+      recordYrsSelectionCause(facade);
+      return at ? JSON.parse(at) as YrsLoc : null;
+    },
     beginUndoCapture: ensureUndo,
     addUndoBoundary: () => session.add_undo_boundary(),
     setUndoCaptureMode: (mode) => session.set_undo_capture_mode(mode),
@@ -1154,10 +1162,15 @@ export function wrapSession(
         () => markReceiptStories(JSON.parse(session.delete_column(JSON.stringify(range))) as YrsTableReceipt)
       );
     },
-    deleteTable: (table) => {
+    deleteTable: (table, suggesting) => {
       ensureUndo(table.story);
       return mutate(
-        () => markReceiptStories(JSON.parse(session.delete_table(JSON.stringify(table))) as YrsTableReceipt)
+        () =>
+          markReceiptStories(
+            JSON.parse(
+              session.delete_table(JSON.stringify(table), suggesting?.name, suggesting?.date)
+            ) as YrsTableReceipt
+          )
       );
     },
     mergeCells: (range) => {
@@ -1223,6 +1236,15 @@ export function wrapSession(
           )
       );
     },
+    setTableHeaderRows: (table, count) => {
+      ensureUndo(table.story);
+      return mutate(
+        () =>
+          markReceiptStories(
+            JSON.parse(session.set_table_header_rows(JSON.stringify(table), count)) as YrsTableReceipt
+          )
+      );
+    },
     setTableWidth: (table, widthTwips) => {
       ensureUndo(table.story);
       return mutate(
@@ -1233,6 +1255,10 @@ export function wrapSession(
       );
     },
     setTableProperties: (table, patch) => {
+      for (const [key, value] of Object.entries(patch)) {
+        // JSON has no such number and would write null, which removes the property.
+        if (typeof value === 'number' && !Number.isFinite(value)) throw new RangeError(`invalid table property ${key}`);
+      }
       ensureUndo(table.story);
       return mutate(
         () =>
@@ -1261,6 +1287,14 @@ export function wrapSession(
       ensureUndo(at.story);
       return mutate(() => JSON.parse(session.insert_line_break(
         at.story, at.paraId, at.offset, suggesting?.name, suggesting?.date
+      )) as YrsReplaceReceipt);
+    },
+    insertShape: (range, shape, suggesting) => {
+      const json = shapeJson(shape);
+      ensureUndo(range.story);
+      return mutate(() => JSON.parse(session.insert_shape(
+        range.story, range.start.paraId, range.start.offset, range.end.paraId, range.end.offset,
+        json, suggesting?.name, suggesting?.date
       )) as YrsReplaceReceipt);
     },
     deleteRange: (range, suggesting) => {
@@ -1464,6 +1498,23 @@ export function wrapSession(
         session.set_image_geometry_at(at.story, at.paraId, at.offset, JSON.stringify(geometry))
       );
     },
+    setShape: (target, change) => {
+      const json = shapeJson(change);
+      if ('id' in target) {
+        ensureUndo();
+        markDirty('all');
+        mutate(() => session.set_shape(target.id, json));
+        return;
+      }
+      ensureUndo(target.story);
+      mutate(() => session.set_shape_at(target.story, target.paraId, target.offset, json));
+    },
+    shapeProperties: (target) =>
+      JSON.parse(
+        'id' in target
+          ? session.shape_properties(target.id)
+          : session.shape_properties_at(target.story, target.paraId, target.offset)
+      ) as DocxShapeProperties,
     insertPageBreak: (at) => {
       ensureUndo(at.story);
       return mutate(() => {
@@ -1596,6 +1647,9 @@ export function wrapSession(
     resolveRawMarks: () => JSON.parse(session.resolve_raw_marks()) as YrsRawMark[],
     storyIds: () => session.story_ids(),
     hasStory: (story) => !LONE_SURROGATE.test(story) && session.has_story(story),
+    contentLocked: (story) => !LONE_SURROGATE.test(story) && session.content_locked(story),
+    openParts: ({ story, start, end }) =>
+      JSON.parse(session.open_parts(story, start.paraId, start.offset, end.paraId, end.offset)) as YrsStoryRange[],
     storyLength: (story) => session.story_len(story),
     storyChecksum: (story) => BigInt(session.story_checksum(story)),
     yrsBlocksForStory: (story, env = {}) => {
@@ -1682,7 +1736,13 @@ export function wrapSession(
           columnWidths: table.columnWidths,
           rows: table.rows.map((row) => ({
             formatting: row.formatting,
-            cells: row.cells.map((cell) => ({ formatting: cell.formatting })),
+            structuralChange: row.structuralChange,
+            structuralDeletion: row.structuralDeletion,
+            // Only whether a covered cell holds something matters: that keeps its row from joining the merge.
+            cells: row.cells.map((cell) => ({
+              formatting: cell.formatting,
+              ...(cell.formatting?.vMerge === 'continue' && !isBlankCell(cell) ? { content: [{ type: 'table' }] } : {}),
+            })),
           })),
         }))),
         dispose: () => inheritance.free(),
@@ -1827,7 +1887,7 @@ export function wrapSession(
       ) as YrsSelectionText,
 
     exportPdf: async (displayListJson, optionsJson) =>
-      (session as unknown as { exportPdf(list: string, options: string): { bytes: Uint8Array; warnings: Array<{ page: number | null; kind: 'text_shadow_dropped' | 'effect_dropped' | 'picture_rasterized' | 'image_undecodable' | 'font_substituted' | 'font_collection_index_ignored' | 'font_variation_ignored' | 'font_embedded_whole' | 'link_scheme_rejected' | 'destination_missing' | 'vertical_text_unsupported' | 'op_unsupported' | 'text_unmapped' | 'other'; name: string | null }> } })
+      (session as unknown as { exportPdf(list: string, options: string): { bytes: Uint8Array; warnings: Array<{ page: number | null; kind: 'text_shadow_dropped' | 'effect_dropped' | 'picture_rasterized' | 'image_undecodable' | 'font_substituted' | 'font_collection_index_ignored' | 'font_variation_ignored' | 'font_embedded_whole' | 'link_scheme_rejected' | 'destination_missing' | 'vertical_text_unsupported' | 'op_unsupported' | 'text_unmapped' | 'alt_text_missing' | 'other'; name: string | null }> } })
         .exportPdf(displayListJson, optionsJson),
     renderPngTarget: (displayListJson, targetJson, optionsJson) =>
       (session as unknown as { renderPngTarget(list: string, target: string, options: string): Uint8Array })
@@ -1876,6 +1936,10 @@ export function wrapSession(
   };
 
   registerSessionInternals(facade, {
+    partMetadata: () => {
+      const listed = JSON.parse(session.part_metadata_json()) as Partial<ResidentPartMetadata>;
+      return listed.body ? (listed as ResidentPartMetadata) : null;
+    },
     headerFooterAliases,
     unavailableTablesFrom: (roots) => JSON.parse(session.unavailable_tables_from(JSON.stringify(roots))) as YrsTableLoc[] | null,
     mediaSources: () => session.media_sources_json(),

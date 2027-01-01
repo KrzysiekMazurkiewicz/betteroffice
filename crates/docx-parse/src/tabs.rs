@@ -54,7 +54,9 @@ pub fn parse_tab_stops(tabs: Option<&XmlElement>) -> Vec<TabStop> {
         .children_named("w", "tab")
         .filter_map(parse_tab_stop)
         .collect();
-    stops.sort_by(|left, right| left.position.total_cmp(&right.position));
+    crate::sort::sort_by(&mut stops, &|left, right| {
+        left.position.total_cmp(&right.position)
+    });
     stops
 }
 
@@ -63,6 +65,26 @@ pub fn parse_tab_stops_from_paragraph_properties(
 ) -> Option<Vec<TabStop>> {
     let stops = parse_tab_stops(properties?.child("w", "tabs"));
     (!stops.is_empty()).then_some(stops)
+}
+
+/// The stops of a paragraph or style over those it inherits: a direct entry, `clear` included,
+/// replaces only the inherited ones at its own position. Clear markers stay in the result
+/// because they also suppress implicit stops.
+pub fn cascade_tab_stops<T: Clone>(
+    inherited: &[T],
+    direct: &[T],
+    position: impl Fn(&T) -> Option<f64>,
+) -> Vec<T> {
+    let mut own: Vec<f64> = direct.iter().filter_map(&position).collect();
+    own.sort_by(f64::total_cmp);
+    let mut stops: Vec<(f64, &T)> = inherited
+        .iter()
+        .filter_map(|tab| Some((position(tab)?, tab)))
+        .filter(|(at, _)| own.binary_search_by(|own| own.total_cmp(at)).is_err())
+        .chain(direct.iter().filter_map(|tab| Some((position(tab)?, tab))))
+        .collect();
+    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    stops.into_iter().map(|(_, tab)| tab.clone()).collect()
 }
 
 pub fn merge_tab_stops(style: Option<&[TabStop]>, direct: Option<&[TabStop]>) -> Vec<TabStop> {
@@ -86,7 +108,9 @@ pub fn merge_tab_stops(style: Option<&[TabStop]>, direct: Option<&[TabStop]>) ->
                 }
             }
             let mut result: Vec<_> = by_position.into_values().collect();
-            result.sort_by(|left, right| left.position.total_cmp(&right.position));
+            crate::sort::sort_by(&mut result, &|left, right| {
+                left.position.total_cmp(&right.position)
+            });
             result
         }
     }

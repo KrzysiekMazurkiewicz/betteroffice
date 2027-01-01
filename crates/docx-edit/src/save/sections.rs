@@ -1,4 +1,4 @@
-#![cfg_attr(not(feature = "wasm"), allow(dead_code))]
+#![cfg_attr(not(feature = "parity"), allow(dead_code))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -404,6 +404,10 @@ pub(crate) fn section_save_plan(
                                 .changed
                                 .iter()
                                 .all(|ordinal| splice.section_only.contains(ordinal))
+                            && splice
+                                .breaks
+                                .as_ref()
+                                .is_none_or(|told| told.lines.is_empty())
                     })
         });
     let strict = structural && !contiguous && edits.iter().any(|edit| edit.paragraph.is_some());

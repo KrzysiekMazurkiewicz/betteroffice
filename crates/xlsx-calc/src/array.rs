@@ -15,6 +15,7 @@ use crate::eval::{
 };
 use crate::functions::Func;
 use crate::functions::lookups::{comparable, exact_hit, lookup_key, lookup_pattern, pattern_hit};
+use crate::functions::text::{compared, delimiter_spans, places};
 use crate::parser::Expr;
 
 #[cfg(test)]
@@ -832,10 +833,17 @@ fn lift(f: Func, args: &[Expr], ctx: &EvalContext<'_>, positions: Option<&[usize
         let mut cells = Cells::reserve(ctx, rows, cols)?;
         for row in 0..rows {
             for col in 0..cols {
-                for (slot, value) in spliced.iter_mut().zip(&values) {
-                    if let Some(value) = value {
-                        *slot = Expr::Literal(value.broadcast(row, col));
-                    }
+                for ((slot, value), arg) in spliced.iter_mut().zip(&values).zip(args) {
+                    let Some(value) = value else { continue };
+                    *slot = match value.broadcast(row, col) {
+                        // a text the formula holds is not one it calculates
+                        CellValue::Text { value }
+                            if matches!(arg, Expr::Text(_) | Expr::ArrayLiteral { .. }) =>
+                        {
+                            Expr::Text(value)
+                        }
+                        value => Expr::Literal(value),
+                    };
                 }
                 step();
                 cells.push(f.call(&spliced, ctx))?;
@@ -875,7 +883,7 @@ fn lifted_positions(name: &str) -> Option<&'static [usize]> {
 
 /// scalar builtins whose every argument is a single value, so an array
 /// argument means "do this once per element".
-fn lifts(name: &str) -> bool {
+pub(crate) fn lifts(name: &str) -> bool {
     matches!(
         name,
         "ABS"
@@ -3635,9 +3643,16 @@ fn textsplit(args: &[Expr], ctx: &EvalContext<'_>) -> Value {
         let pad = optional(args, ctx, 5)?.unwrap_or(err(ErrorValue::NA));
         let separators = (columns.len() + rows.len()) as u64;
         charge_steps(ctx, (source.len() as u64).saturating_mul(separators))?;
-        let mut grid: Vec<Vec<String>> = split_text(&source, &rows, insensitive)
+        let small = compared(&source, insensitive);
+        let places = places(&source, &small);
+        let place = |at: usize| places.as_ref().map_or(at, |places| places[at]);
+        let mut grid: Vec<Vec<String>> = split_text(&small, &rows, insensitive)
             .into_iter()
-            .map(|row| split_text(&row, &columns, insensitive))
+            .map(|(start, end)| {
+                (split_text(&small[start..end], &columns, insensitive).into_iter())
+                    .map(|(from, to)| source[place(start + from)..place(start + to)].to_owned())
+                    .collect()
+            })
             .collect();
         if ignore_empty {
             for row in &mut grid {
@@ -3689,58 +3704,21 @@ fn delimiters(
     Ok(out)
 }
 
-/// split on any separator, preferring the longest match at a position so a
-/// longer separator is never cut short by a shorter one that also matches.
-fn split_text(source: &str, separators: &[String], insensitive: bool) -> Vec<String> {
-    if separators.is_empty() {
-        return vec![source.to_string()];
-    }
+/// the parts of a text between the delimiters, by the bytes they begin and end at.
+fn split_text(text: &str, delimiters: &[String], insensitive: bool) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
-    let mut start = 0usize;
-    let mut at = 0usize;
-    while at < source.len() {
-        let hit = separators
-            .iter()
-            .filter(|separator| matches_at(source, at, separator, insensitive))
-            .map(String::len)
-            .max();
-        match hit {
-            Some(len) => {
-                out.push(source.get(start..at).unwrap_or_default().to_string());
-                at += len;
-                start = at;
-            }
-            None => at += next_char_width(source, at),
-        }
+    let mut start = 0;
+    for (from, to) in delimiter_spans(text, delimiters, insensitive) {
+        out.push((start, from));
+        start = to;
     }
-    out.push(source.get(start..).unwrap_or_default().to_string());
+    out.push((start, text.len()));
     out
-}
-
-fn matches_at(source: &str, at: usize, separator: &str, insensitive: bool) -> bool {
-    let Some(slice) = at
-        .checked_add(separator.len())
-        .and_then(|end| source.get(at..end))
-    else {
-        return false;
-    };
-    if insensitive {
-        slice.eq_ignore_ascii_case(separator)
-    } else {
-        slice == separator
-    }
-}
-
-fn next_char_width(source: &str, at: usize) -> usize {
-    source
-        .get(at..)
-        .and_then(|rest| rest.chars().next())
-        .map_or(1, char::len_utf8)
 }
 
 /// a function name without the `_xleta.`, `_xlfn.` and `_xlws.` prefixes a
 /// file writes before it.
-fn strip_eta_prefixes(mut name: &str) -> &str {
+pub(crate) fn strip_eta_prefixes(mut name: &str) -> &str {
     loop {
         if let Some(rest) = crate::functions::strip_ascii_prefix(name, "_xleta.")
             .or_else(|| crate::functions::strip_ascii_prefix(name, "_xlfn."))
