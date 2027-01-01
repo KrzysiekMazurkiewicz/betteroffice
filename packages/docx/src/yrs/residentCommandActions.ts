@@ -4,6 +4,7 @@ import { applyCommandBatch, commandBatchRequest } from './residentCommandBatches
 import { isTableUnavailableRefusal } from './tableUnavailable';
 import { isCellHasNoStoryRefusal } from './cellRefusal';
 import { selectedShape, shapeRefusal } from './shapeDraft';
+import { isUnknownTableStyleRefusal } from './tableStyleOptions';
 import { createProposalRegistry } from './proposals';
 import { applyReviewCommand, grantedHostProposal, preflightReviewCommand, reviewCommandKeys, type ReviewCommand } from './residentReviewCommands';
 import { applyListToggle } from './listCommands';
@@ -300,6 +301,10 @@ function validTablePatch(value: unknown): boolean {
     indent: nullable((entry) => Number.isSafeInteger(entry) && Math.abs(entry as number) <= MAX_TABLE_TWIPS),
     caption: nullable(string),
     description: nullable(string),
+    styleId: nullable((entry) => string(entry) && entry !== ''),
+    look: (look) => object(look) && Object.keys(look).length > 0 && fields(look, {
+      firstRow: boolean, lastRow: boolean, firstColumn: boolean, lastColumn: boolean, noHBand: boolean, noVBand: boolean,
+    }),
   });
 }
 
@@ -449,6 +454,11 @@ function validCommandIntent(
   if (!policy || Object.keys(payload).some((key) => !policy.keys.includes(key) &&
     (policy.exact || !['selection', 'suggesting'].includes(key)))) return refuse('invalid-payload');
   if (policy.payload && !policy.payload(payload)) return refuse('invalid-payload');
+  // A change of the style writes every row, so a row somebody adds at the same time would be lost.
+  if (command.kind === 'setTableProperties' && environment?.collaboration && object(payload.patch)) {
+    const table = payload.op === 'format' ? payload.patch.table : payload.patch;
+    if (object(table) && (Object.hasOwn(table, 'styleId') || Object.hasOwn(table, 'look'))) return refuse('unsupported-collaboration');
+  }
   if (payload.suggesting !== undefined && (!fields(payload.suggesting, { name: string, date: string }) ||
     !object(payload.suggesting) || !string(payload.suggesting.name) || !string(payload.suggesting.date))) return refuse('invalid-author');
   if (payload.hostProposal !== undefined && !boolean(payload.hostProposal)) return refuse('invalid-payload');
@@ -1474,7 +1484,7 @@ export function applyDocxCommand(
     // table cell that has no story and a shape it cannot take, before it writes anything; no command
     // writes before its first table operation (TABLE-COMMANDS.md).
     const reason = isTableUnavailableRefusal(error) ? 'table-unavailable' : engine.proposalEngine.version() !== version ? null
-      : isLockedContentRefusal(error) ? 'locked-target' : shapeRefusal(error) ?? (isCellHasNoStoryRefusal(error) ? 'unsupported' : null);
+      : isLockedContentRefusal(error) ? 'locked-target' : shapeRefusal(error) ?? (isCellHasNoStoryRefusal(error) ? 'unsupported' : isUnknownTableStyleRefusal(error) ? 'unknown-table-style' : null);
     if (!reason) throw error;
     if (cells !== undefined) {
       // The engine refuses a shape after the selection of its command was taken; the one before it comes back.

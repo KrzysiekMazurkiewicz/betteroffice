@@ -12,7 +12,9 @@ use crate::formatting::{
 };
 use crate::settings::is_valid_utf8_xml_text;
 use crate::theme::Theme;
-use crate::xml::{ParseBudget, ParseError, XmlElement, parse_on_off, parse_xml};
+use crate::xml::{
+    ParseBudget, ParseError, XmlElement, XmlNode, is_wordprocessing, parse_on_off, parse_xml,
+};
 
 pub type StyleMap = IndexMap<String, Style>;
 
@@ -115,8 +117,44 @@ pub fn parse_styles(
     if !is_valid_utf8_xml_text(xml) {
         return Ok(StyleMap::new());
     }
-    let document = parse_xml(xml, part, budget)?;
+    let mut document = parse_xml(xml, part, budget)?;
+    document.roots.iter_mut().for_each(name_word_attributes);
     parse_style_map(document.root(), theme, part, budget)
+}
+
+/// Gives the attributes of the WordprocessingML namespace the prefix `w` the parsers look for,
+/// where the part binds another prefix to it.
+fn name_word_attributes(root: &mut XmlElement) {
+    let mut pending = vec![(root, Vec::<String>::new())];
+    while let Some((element, mut aliases)) = pending.pop() {
+        for (key, uri) in &element.attributes {
+            let Some(prefix) = key.strip_prefix("xmlns:") else {
+                continue;
+            };
+            aliases.retain(|alias| alias != prefix);
+            if prefix != "w" && is_wordprocessing(Some(uri)) {
+                aliases.push(prefix.to_owned());
+            }
+        }
+        let alias = |key: &str| {
+            let (prefix, local) = key.split_once(':')?;
+            aliases
+                .iter()
+                .any(|alias| alias == prefix)
+                .then(|| format!("w:{local}"))
+        };
+        if element.attributes.keys().any(|key| alias(key).is_some()) {
+            element.attributes = std::mem::take(&mut element.attributes)
+                .into_iter()
+                .map(|(key, value)| (alias(&key).unwrap_or(key), value))
+                .collect();
+        }
+        for child in &mut element.children {
+            if let XmlNode::Element(child) = child {
+                pending.push((child, aliases.clone()));
+            }
+        }
+    }
 }
 
 pub(crate) fn word_paragraph_defaults() -> ParagraphFormatting {
@@ -137,7 +175,8 @@ pub fn parse_style_definitions(
     if !is_valid_utf8_xml_text(xml) {
         return Ok(StyleDefinitions::default());
     }
-    let document = parse_xml(xml, part, budget)?;
+    let mut document = parse_xml(xml, part, budget)?;
+    document.roots.iter_mut().for_each(name_word_attributes);
     let Some(root) = document.root() else {
         return Ok(StyleDefinitions::default());
     };
@@ -459,6 +498,44 @@ mod tests {
             line_spacing_rule: Some("auto".to_owned()),
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn a_style_reads_the_same_under_any_prefix_of_its_namespace() {
+        let strict = crate::xml::strict_namespace(W).unwrap();
+        let part = |prefix: &str, root: &str| {
+            format!(
+                concat!(
+                    r#"<{root}styles {root_binding} xmlns:{p}="{W}"><{root}style {p}:type="table" {p}:default="1" {p}:styleId="Bands">"#,
+                    r#"<{root}name {p}:val="Bands"/><{root}tblPr><{root}tblLook {p}:val="0600"/></{root}tblPr>"#,
+                    r#"<{root}tblStylePr {p}:type="firstRow"><{root}tcPr><{root}shd {p}:val="clear" {p}:fill="FF0000"/></{root}tcPr></{root}tblStylePr>"#,
+                    r#"</{root}style></{root}styles>"#,
+                ),
+                root = root,
+                root_binding = if root.is_empty() {
+                    format!(r#"xmlns="{W}""#)
+                } else {
+                    String::new()
+                },
+                p = prefix,
+                W = W,
+            )
+        };
+        let expected = parse(&part("w", "w:")).styles;
+        assert_eq!(expected[0].style_id, "Bands");
+        for xml in [
+            part("x", "x:"),
+            part("x", ""),
+            part("x", "x:").replace(W, strict),
+        ] {
+            assert_eq!(parse(&xml).styles, expected, "{xml}");
+        }
+        // The prefix stands for another namespace here.
+        let foreign = part("w", "w:").replace(
+            r#"w:styleId="Bands""#,
+            r#"xmlns:x="urn:other" x:styleId="Bands""#,
+        );
+        assert!(parse(&foreign).styles.is_empty());
     }
 
     #[test]
