@@ -1576,6 +1576,11 @@ export class EditSession {
      */
     table_has_header_row(table_json: string): boolean;
     /**
+     * Whether a merged cell of the table `table_json` ([`TableLocator`]) names hides content of
+     * the opened file in the cells below its first row, so splitting the table would lose it.
+     */
+    table_hides_content(table_json: string): boolean;
+    /**
      * The `payload` of the story's `table_index`-th table embed, as
      * `story_segments` gives it, or `None` when the story has no such
      * table. Errors on an unknown story.
@@ -2272,6 +2277,7 @@ export interface InitOutput {
     readonly editsession_style_languages_json: (a: number) => [number, number];
     readonly editsession_style_no_wrap: (a: number, b: number, c: number) => [number, number, number];
     readonly editsession_table_has_header_row: (a: number, b: number, c: number) => [number, number, number];
+    readonly editsession_table_hides_content: (a: number, b: number, c: number) => [number, number, number];
     readonly editsession_table_payload: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly editsession_table_rows_sharing_ranges: (a: number, b: number, c: number) => [number, number, number, number];
     readonly editsession_take_base_latin_miss: (a: number) => number;

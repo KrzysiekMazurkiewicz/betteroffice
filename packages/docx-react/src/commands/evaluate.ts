@@ -268,6 +268,7 @@ const SPLIT_TABLE_REASONS: Record<NonNullable<TableContextInfo['splitTableRefusa
   shared: 'commands.reasons.splitTableShared',
   'floating-table': 'commands.reasons.splitTableFloating',
   'field-result-table': 'commands.reasons.cannotSplitTable',
+  'hidden-content': 'commands.reasons.splitTableHidden',
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -923,6 +923,7 @@
       "cannotSplitTable": "Ce tableau appartient à un champ et ne peut pas être fractionné.",
       "splitTableShared": "Impossible de fractionner un tableau tant que d’autres personnes peuvent modifier le document.",
       "splitTableFloating": "Un tableau avec habillage du texte ne peut pas être fractionné.",
+      "splitTableHidden": "Ce tableau ne peut pas être fractionné : ses cellules fusionnées contiennent du contenu masqué qui serait perdu.",
       "lastRow": "Un tableau doit comporter au moins une ligne.",
       "lastColumn": "Un tableau doit comporter au moins une colonne.",
       "mergedCells": "Le tableau contient des cellules fusionnées. Fractionnez-les d’abord.",

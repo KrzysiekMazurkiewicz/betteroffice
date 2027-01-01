@@ -4063,6 +4063,14 @@ impl EditSession {
             .map_err(|error| map_error(env, error))
     }
 
+    #[napi(catch_unwind, js_name = "table_hides_content")]
+    pub fn table_hides_content(&self, env: Env, table_json: String) -> Result<bool> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .table_hides_content(&table_json)
+            .map_err(|error| map_error(env, error))
+    }
+
     #[napi(catch_unwind, js_name = "reorder_rows")]
     pub fn reorder_rows(&self, env: Env, table_json: String, order: Uint32Array) -> Result<String> {
         let _call = EngineCall::new(env);

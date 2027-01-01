@@ -923,6 +923,7 @@
       "cannotSplitTable": "Ta tabela należy do pola i nie można jej podzielić.",
       "splitTableShared": "Nie można podzielić tabeli, gdy dokument mogą edytować inne osoby.",
       "splitTableFloating": "Nie można podzielić tabeli, którą opływa tekst.",
+      "splitTableHidden": "Nie można podzielić tej tabeli: scalone komórki zawierają ukrytą treść, która by przepadła.",
       "lastRow": "Tabela musi mieć co najmniej jeden wiersz.",
       "lastColumn": "Tabela musi mieć co najmniej jedną kolumnę.",
       "mergedCells": "Tabela ma scalone komórki. Najpierw je podziel.",

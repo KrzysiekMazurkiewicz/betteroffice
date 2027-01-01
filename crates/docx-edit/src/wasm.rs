@@ -1826,6 +1826,14 @@ impl EditSession {
             .map_err(JsValue::from)
     }
 
+    /// Whether a merged cell of the table `table_json` ([`TableLocator`]) names hides content of
+    /// the opened file in the cells below its first row, so splitting the table would lose it.
+    pub fn table_hides_content(&self, table_json: &str) -> Result<bool, JsValue> {
+        self.core
+            .table_hides_content(table_json)
+            .map_err(JsValue::from)
+    }
+
     /// Puts the rows of the table `table_json` ([`TableLocator`]) names in `order`, the
     /// current row indexes in their new order. Always a plain local edit. Errors unless
     /// `order` holds every row once and keeps repeating header rows first, and when the

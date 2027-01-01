@@ -923,6 +923,7 @@
       "cannotSplitTable": "Tabel ini merupakan bagian dari bidang dan tidak dapat dipisahkan.",
       "splitTableShared": "Tabel tidak dapat dipisahkan selama orang lain dapat mengedit dokumen.",
       "splitTableFloating": "Tabel dengan teks yang mengelilinginya tidak dapat dipisahkan.",
+      "splitTableHidden": "Tabel ini tidak dapat dipisahkan: sel yang digabungkan berisi konten tersembunyi yang akan hilang.",
       "lastRow": "Tabel memerlukan setidaknya satu baris.",
       "lastColumn": "Tabel memerlukan setidaknya satu kolom.",
       "mergedCells": "Tabel memiliki sel gabungan. Pisahkan terlebih dahulu.",

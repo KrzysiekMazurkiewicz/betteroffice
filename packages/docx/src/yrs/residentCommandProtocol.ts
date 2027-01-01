@@ -113,7 +113,7 @@ export interface DocxTableCellPatch {
   verticalAlign?: 'top' | 'center' | 'bottom';
 }
 
-export type TableSplitRefusal = 'floating-table' | 'field-result-table';
+export type TableSplitRefusal = 'floating-table' | 'field-result-table' | 'hidden-content';
 
 export interface DocxCommandTableContext {
   story: string;

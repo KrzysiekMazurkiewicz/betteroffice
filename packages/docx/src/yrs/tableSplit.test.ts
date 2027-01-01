@@ -130,10 +130,15 @@ test('a split at the first row makes room above the table', async () => {
 
 test('a table that cannot be split safely stays as it is and says why', async () => {
   const wrapped = '<w:tblpPr w:leftFromText="180" w:rightFromText="180" w:vertAnchor="page" w:tblpY="900"/>';
+  const covered = (content: string) => table(`<w:tr>${cell('A', '<w:vMerge w:val="restart"/>')}${cell('B')}</w:tr>`
+    + `<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:vMerge/></w:tcPr><w:p>${content}</w:p></w:tc>${cell('C')}</w:tr>`);
   for (const [xml, reason] of [
     [table(plain, wrapped), 'floating-table'], [inField, 'field-result-table'], [table(plain), undefined],
+    [covered(run('hidden')), 'hidden-content'], [covered(start(1) + end(1)), 'hidden-content'],
+    [covered('<w:r><w:commentReference w:id="7"/></w:r>'), 'hidden-content'], [covered(''), undefined],
   ] as const) {
-    const arm = await open(docx(around(xml)));
+    const source = docx(around(xml));
+    const arm = await open(source);
     caret(arm, 'C');
     const context = projectDocxEditState(arm.engine, arm.state).tableContext;
     expect(context!.splitTableRefusal).toBe(reason);
@@ -142,6 +147,7 @@ test('a table that cannot be split safely stays as it is and says why', async ()
     expect(execute(arm, command(arm, 'splitTable', { suggesting }))).toMatchObject({ status: 'refused', reason: 'unsupported-suggesting' });
     if (reason) expect(execute(arm, command(arm, 'splitTable', {}))).toMatchObject({ status: 'refused', reason });
     expect(arm.engine.encodeStateVector()).toEqual(vector);
+    if (reason === 'hidden-content') expect(contentOf(await save(arm))).toBe(contentOf(source));
   }
 }, TIMEOUT);
 
@@ -174,6 +180,50 @@ test('saving keeps the properties, merged cells and separating paragraph of both
   const expected = ['Before', '¶', 'H:1 I:1', 'A:1 B:1', '¶', ':2 D:1', 'F:1', 'After', '¶'];
   expect(body(reopened)).toEqual(expected);
   expect(contentOf(await save(reopened))).toBe(contentOf(saved));
+}, TIMEOUT);
+
+test('each cell of a split merge keeps the borders it has in the file', async () => {
+  const bottom = (color: string) => `<w:tcBorders><w:bottom w:val="single" w:sz="12" w:color="${color}"/></w:tcBorders>`;
+  const colors = ['FF0000', '00AA00', '0000FF'];
+  const source = docx(around(table(['B', 'C', 'D'].map((text, index) =>
+    `<w:tr>${cell(index === 0 ? 'A' : '', `<w:vMerge${index === 0 ? ' w:val="restart"' : ''}/>${bottom(colors[index]!)}`)}${cell(text)}</w:tr>`).join(''))));
+  const bordersOf = (saved: Uint8Array) => [...xmlOf(saved).matchAll(/<w:tc>.*?<\/w:tc>/gs)].map(([xml]) => xml.match(/w:bottom[^>]*w:color="(\w+)"/)?.[1])
+    .filter((color) => color !== undefined);
+  const mergesOf = (saved: Uint8Array) => [...xmlOf(saved).matchAll(/<w:vMerge[^>]*>/g)].map(([xml]) => xml.includes('restart'));
+  for (const [rows, merges] of [[['C'], [true, false]], [['D'], [true, false]], [['C', 'D'], []]] as const) {
+    const arm = await open(source);
+    const record: ResidentSaveRecord = { full: true };
+    for (const row of rows) expect(split(arm, row).status).toBe('applied');
+    const saved = await save(arm, record);
+    expect(bordersOf(saved)).toEqual(colors);
+    expect(mergesOf(saved)).toEqual([...merges]);
+    expect(contentOf(await save(arm, record))).toBe(contentOf(saved));
+    const reopened = await open(saved);
+    expect(contentOf(await save(reopened))).toBe(contentOf(saved));
+    for (const _ of rows) execute(arm, command(arm, 'undo', {}));
+    expect(bordersOf(await save(arm, record))).toEqual(colors);
+  }
+}, TIMEOUT);
+
+test('a bookmark around the rows is saved once when one half has only new rows', async () => {
+  const source = docx(around(table(`${start(1)}${plain}${end(1)}`)));
+  for (const side of ['above', 'below'] as const) {
+    const arm = await open(source);
+    const record: ResidentSaveRecord = { full: true };
+    caret(arm, side === 'above' ? 'H' : 'E');
+    expect(execute(arm, command(arm, 'insertTableRow', { side })).status).toBe('applied');
+    const row = side === 'above' ? 1 : 4;
+    const payload = arm.engine.tablePayload('body', 0) as unknown as TablePayload;
+    const story = tableAnchors(payload).anchors.find((at) => at.row === row)!.story;
+    const { paraId } = arm.engine.paragraphs(story)[0]!;
+    execute(arm, command(arm, 'select', { selection: selection(paraId, 0, 0, story) }));
+    expect(execute(arm, command(arm, 'splitTable', {})).status).toBe('applied');
+    for (let time = 0; time < 2; time += 1) {
+      const saved = await save(arm, record);
+      assertBookmarkInvariant(source, saved);
+      expect([xmlOf(saved).split(start(1)).length, xmlOf(saved).split(end(1)).length]).toEqual([2, 2]);
+    }
+  }
 }, TIMEOUT);
 
 test('bookmarks and comments across a split are saved once and in place', async () => {

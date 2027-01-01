@@ -32,6 +32,7 @@ export type ResidentEngineSession = Pick<YrsSession, 'clientId' | 'applyDelete' 
     tableHasHeaderRow(table: YrsTableLoc): boolean;
     /** The rows of a table that a bookmark, comment, field or permission with an end in one of them covers beyond that row. */
     tableRowsSharingRanges(table: YrsTableLoc): number[];
+    tableHidesContent(table: YrsTableLoc): boolean;
     /** Puts the rows of a table in `order`, their current indexes in the new order. */
     reorderTableRows(table: YrsTableLoc, order: readonly number[]): YrsTableReceipt;
     /**

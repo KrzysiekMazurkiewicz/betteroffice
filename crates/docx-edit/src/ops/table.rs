@@ -1621,6 +1621,7 @@ fn reset_cell_spans(mut cell: CellData) -> CellData {
     cell.tc_pr
         .entry("_sourceCellStory".to_owned())
         .or_insert(source_story);
+    cell.tc_pr.remove(split::MERGED_ROW);
     set_spans(&mut cell, 1, 1);
     cell.tc_pr.remove("colwidth");
     cell.tc_pr.remove("cellMarker");
@@ -3027,6 +3028,7 @@ impl EditingDoc {
                 {
                     data.tc_pr.remove("noWrap");
                 }
+                data.tc_pr.remove(split::MERGED_ROW);
                 set_spans(&mut data, rowspan, colspan);
                 if let Some(shading) = cell.shading.as_ref() {
                     data.tc_pr.insert(

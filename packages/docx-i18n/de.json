@@ -923,6 +923,7 @@
       "cannotSplitTable": "Diese Tabelle gehört zu einem Feld und kann nicht geteilt werden.",
       "splitTableShared": "Tabellen können nicht geteilt werden, solange andere das Dokument bearbeiten können.",
       "splitTableFloating": "Eine Tabelle mit Textumbruch kann nicht geteilt werden.",
+      "splitTableHidden": "Diese Tabelle kann nicht geteilt werden: Ihre verbundenen Zellen enthalten verborgenen Inhalt, der verloren ginge.",
       "lastRow": "Eine Tabelle benötigt mindestens eine Zeile.",
       "lastColumn": "Eine Tabelle benötigt mindestens eine Spalte.",
       "mergedCells": "Die Tabelle enthält verbundene Zellen. Teilen Sie sie zuerst.",

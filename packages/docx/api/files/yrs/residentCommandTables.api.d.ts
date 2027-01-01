@@ -43,8 +43,11 @@ export declare function preflightTableCommand(engine: DocxWorkerCommandEngine, c
 } | {
     reason: string;
 };
-/** Halves of a floating table would overlap, and a field owns the table in its result. */
-export declare function tableSplitRefusal(payload: TablePayload & {
+/**
+ * Halves of a floating table would overlap, a field owns the table in its result, and saving the halves
+ * would lose what a merged cell hides in the cells below its first row.
+ */
+export declare function tableSplitRefusal(engine: DocxWorkerCommandEngine, table: YrsTableLoc, payload: TablePayload & {
     blockId?: unknown;
 }): TableSplitRefusal | null;
 /** @internal The last row a cell of `range` starts in. Word gives no height to the rows below it and leaves their page breaks alone. */

@@ -923,6 +923,7 @@
       "cannotSplitTable": "Bu tablo bir alana ait olduğu için bölünemez.",
       "splitTableShared": "Başkaları belgeyi düzenleyebilirken tablolar bölünemez.",
       "splitTableFloating": "Çevresinde metin kaydırılan bir tablo bölünemez.",
+      "splitTableHidden": "Bu tablo bölünemez: birleştirilmiş hücreleri, kaybolacak gizli içerik barındırıyor.",
       "lastRow": "Bir tabloda en az bir satır olmalıdır.",
       "lastColumn": "Bir tabloda en az bir sütun olmalıdır.",
       "mergedCells": "Tabloda birleştirilmiş hücreler var. Önce bunları bölün.",

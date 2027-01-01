@@ -1041,6 +1041,7 @@ test('splitting a table submits the row at the selection or says why it cannot',
   for (const [splitTableRefusal, message] of [
     ['floating-table', "A table with text wrapped around it can't be split."],
     ['field-result-table', "This table belongs to a field and can't be split."],
+    ['hidden-content', "This table can't be split: its merged cells hold hidden content that would be lost."],
   ] as const) refused(tableFixture({ splitTableRefusal }).controller.commands.store, message);
   expect(submit).toHaveBeenCalledTimes(1);
 });

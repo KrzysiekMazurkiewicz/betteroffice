@@ -923,6 +923,7 @@
       "cannotSplitTable": "Questa tabella appartiene a un campo e non può essere divisa.",
       "splitTableShared": "Non è possibile dividere le tabelle mentre altri possono modificare il documento.",
       "splitTableFloating": "Una tabella con testo disposto intorno non può essere divisa.",
+      "splitTableHidden": "Questa tabella non può essere divisa: le celle unite contengono contenuto nascosto che andrebbe perso.",
       "lastRow": "Una tabella deve contenere almeno una riga.",
       "lastColumn": "Una tabella deve contenere almeno una colonna.",
       "mergedCells": "La tabella contiene celle unite. Dividile prima di continuare.",

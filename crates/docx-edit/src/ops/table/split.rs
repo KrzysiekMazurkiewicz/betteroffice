@@ -1,6 +1,6 @@
 //! Splitting one table into two.
 
-use yrs::{Any, Map, MapPrelim, Text};
+use yrs::{Any, Map, MapPrelim, ReadTxn, Text};
 
 use super::{
     CellAnchor, TableData, TableLocator, TableReceipt, anchors, bare_story_id, create_cell_story,
@@ -13,7 +13,58 @@ use crate::{
     EditCtx, EditingDoc, KIND_KEY, PARA_ID, PILCROW_KIND, ParagraphIdOrigin, insertion_attrs,
 };
 
+/// Key of a table that was split: the id of the table of the opened file it is a part of, also
+/// when all its rows were added since.
+const SOURCE_TABLE: &str = "sourceTable";
+
+/// Key of a cell that continues a merged cell below a split: `story#row`, the merged cell of the
+/// opened file and how many rows below its start this cell began there.
+pub(super) const MERGED_ROW: &str = "_mergedRow";
+
+/// The table of the opened file that `cells` come from. The story of a cell added since ends in
+/// `~` and the client.
+fn source_table<'a>(mut cells: impl Iterator<Item = &'a CellAnchor>) -> Option<String> {
+    cells.find_map(|anchor| {
+        let (table, cell) = anchor.cell.story.rsplit_once(":r")?;
+        (!cell.contains('~')).then(|| table.to_owned())
+    })
+}
+
+/// The [`MERGED_ROW`] of the cell that continues `anchor` `below` rows under its start.
+fn merged_row(anchor: &CellAnchor, below: usize) -> Any {
+    let (story, above) = match anchor.cell.tc_pr.get(MERGED_ROW) {
+        Some(Any::String(from)) => from
+            .rsplit_once('#')
+            .and_then(|(story, row)| Some((story, row.parse::<usize>().ok()?)))
+            .unwrap_or((anchor.cell.story.as_str(), 0)),
+        _ => (anchor.cell.story.as_str(), 0),
+    };
+    Any::from(format!("{story}#{}", above + below))
+}
+
 impl EditingDoc {
+    /// Whether a merged cell of `locator`'s table hides content in the cells below its first row,
+    /// which only the opened file has: changing the merge would lose it.
+    pub fn table_hides_content(&self, locator: &TableLocator) -> OpResult<bool> {
+        let txn = self.doc().transact();
+        let data = read_table(&super::table_at(&txn, locator)?.1, &txn)?;
+        self.hides_content(&data)
+    }
+
+    fn hides_content(&self, table: &TableData) -> OpResult<bool> {
+        let Some(source) = self.source_metadata() else {
+            return Ok(false);
+        };
+        let tables = &source.read().provenance.tables;
+        let (cells, _) = anchors(table)?;
+        Ok(cells.iter().filter(|cell| cell.rowspan > 1).any(|cell| {
+            let story = cell.cell.story.as_str();
+            (story.rsplit_once(":r"))
+                .and_then(|(table, _)| tables.get(table))
+                .is_some_and(|layout| layout.hides_content(|start| start == story))
+        }))
+    }
+
     /// Moves the rows from `row` on into a second table after the first, with an empty paragraph
     /// between them. At row 0 the table stays whole and only the paragraph is inserted, above it.
     /// A cell merged across the split ends at it, and an empty cell continues it below.
@@ -44,11 +95,19 @@ impl EditingDoc {
         if table.contains_key(&txn, "blockId") {
             return Err(invalid("a table in a field result cannot be split"));
         }
+        if self.hides_content(&upper)? {
+            return Err(invalid(
+                "a table whose merged cells hide content cannot be split",
+            ));
+        }
 
         let mut created = Vec::new();
         let mut lower = None;
+        let mut source = None;
         if row > 0 {
             let (cell_anchors, columns) = anchors(&upper)?;
+            source = (crate::map_string(&table, &txn, SOURCE_TABLE))
+                .or_else(|| source_table(cell_anchors.iter()));
             let base = cell_anchors
                 .first()
                 .and_then(|anchor| bare_story_id(&anchor.cell.story).rsplit_once(":r"))
@@ -64,7 +123,9 @@ impl EditingDoc {
                     continue;
                 }
                 if end > row {
+                    let continued = merged_row(&anchor, row - anchor.row);
                     let mut cell = reset_cell_spans(anchor.cell.clone());
+                    cell.tc_pr.insert(MERGED_ROW.to_owned(), continued);
                     cell.story = fresh_cell_story(
                         &mut used,
                         &base,
@@ -126,6 +187,10 @@ impl EditingDoc {
             );
             below.insert(&mut txn, KIND_KEY, "table");
             write_table(&mut txn, &below, &lower);
+            if let Some(source) = source {
+                table.insert(&mut txn, SOURCE_TABLE, source.as_str());
+                below.insert(&mut txn, SOURCE_TABLE, source.as_str());
+            }
         }
         Ok(receipt)
     }
@@ -397,7 +462,34 @@ mod tests {
             assert!(error.to_string().contains(reason), "{error}");
             assert_eq!(project_story(&doc, "body").unwrap(), before);
         }
+        for hidden in [
+            "<w:r><w:t>hidden</w:t></w:r>",
+            "<w:r><w:footnoteReference w:id=\"2\"/></w:r>",
+            "<w:bookmarkStart w:id=\"4\" w:name=\"b\"/><w:bookmarkEnd w:id=\"4\"/>",
+        ] {
+            let body = format!(
+                "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"900\"/><w:gridCol w:w=\"900\"/></w:tblGrid>\
+                 <w:tr>{}{}</w:tr><w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p>{hidden}</w:p></w:tc>{}</w:tr>\
+                 <w:tr>{}{}</w:tr></w:tbl><w:p/>",
+                cell("A", "<w:vMerge w:val=\"restart\"/>"),
+                cell("1", ""),
+                cell("2", ""),
+                cell("B", ""),
+                cell("3", ""),
+            );
+            let doc = EditingDoc::new(76);
+            crate::seed_from_docx(&doc, &crate::seed::fixture::Package::new(&body).bytes())
+                .unwrap();
+            let before = project_story(&doc, "body").unwrap();
+            assert!(doc.table_hides_content(&table(0)).unwrap(), "{hidden}");
+            for row in 0..3 {
+                let error = doc.split_table(&direct(), &table(0), row).unwrap_err();
+                assert!(error.to_string().contains("hide content"), "{error}");
+            }
+            assert_eq!(project_story(&doc, "body").unwrap(), before);
+        }
         let doc = document("", "");
+        assert!(!doc.table_hides_content(&table(0)).unwrap());
         assert!(
             doc.split_table(&direct().suggesting(), &table(0), 2)
                 .is_err()

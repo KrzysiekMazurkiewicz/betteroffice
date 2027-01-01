@@ -199,6 +199,7 @@ export type ResidentEngineSession = Pick<
   tableHasHeaderRow(table: YrsTableLoc): boolean;
   /** The rows of a table that a bookmark, comment, field or permission with an end in one of them covers beyond that row. */
   tableRowsSharingRanges(table: YrsTableLoc): number[];
+  tableHidesContent(table: YrsTableLoc): boolean;
   /** Puts the rows of a table in `order`, their current indexes in the new order. */
   reorderTableRows(table: YrsTableLoc, order: readonly number[]): YrsTableReceipt;
   /**
@@ -1071,6 +1072,7 @@ function residentEngineSession(clientId: number): ResidentEngineSession {
       return receipt;
     }),
     tableHasHeaderRow: table => session.table_has_header_row(JSON.stringify(table)),
+    tableHidesContent: table => session.table_hides_content(JSON.stringify(table)),
     tableRowsSharingRanges: table => Array.from(session.table_rows_sharing_ranges(JSON.stringify(table))),
     reorderTableRows: (table, order) => applyCommandMutation(table.story, () => {
       const receipt = JSON.parse(session.reorder_rows(JSON.stringify(table), Uint32Array.from(order)));

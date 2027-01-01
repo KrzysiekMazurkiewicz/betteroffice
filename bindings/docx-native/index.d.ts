@@ -265,6 +265,7 @@ export declare class EditSession {
   set_table_header_rows(tableJson: string, count: number): string
   table_has_header_row(tableJson: string): boolean
   table_rows_sharing_ranges(tableJson: string): Uint32Array
+  table_hides_content(tableJson: string): boolean
   reorder_rows(tableJson: string, order: Uint32Array): string
   set_table_width(tableJson: string, widthTwips: number): string
   set_undo_capture_mode(mode: string): void

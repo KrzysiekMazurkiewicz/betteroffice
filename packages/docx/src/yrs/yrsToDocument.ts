@@ -319,6 +319,8 @@ interface TableRowPayload {
 }
 
 interface TablePayload extends Attrs {
+  /** The opened table that a table split since is a part of. */
+  sourceTable?: unknown;
   tblPr?: Attrs;
   grid?: unknown[];
   rows?: TableRowPayload[];
@@ -3490,6 +3492,8 @@ function tableFromPayload(context: SaveContext, payload: TablePayload): Table {
     colspan: number;
     cell: TableCell;
     story?: string;
+    /** For a cell below a split, the merged cell of the opened table that it continues. */
+    merged?: { covering: string; rowOffset: number };
   }> = [];
   let totalColumns = 0;
   const untouched = new Set<string>();
@@ -3502,7 +3506,9 @@ function tableFromPayload(context: SaveContext, payload: TablePayload): Table {
       const tcPr = cellPayload.tcPr ?? {};
       const rowspan = asFiniteNumber(tcPr.rowspan) || 1;
       const colspan = asFiniteNumber(tcPr.colspan) || 1;
+      const merged = asString(tcPr._mergedRow)?.match(/^(.*)#(\d+)$/);
       anchors.push({
+        ...(merged ? { merged: { covering: merged[1]!, rowOffset: Number(merged[2]) } } : {}),
         row: rowIndex,
         col: column,
         rowspan,
@@ -3510,8 +3516,10 @@ function tableFromPayload(context: SaveContext, payload: TablePayload): Table {
         cell: tableCellFromPayload(context, cellPayload),
         story: asString(cellPayload.story),
       });
-      if (rowspan > 1 && cellPayload.story && context.keepsBorders(cellPayload)) untouched.add(cellPayload.story);
-      else if (rowspan > 1 && cellPayload.story && context.keepsSides(cellPayload)) crossed.add(cellPayload.story);
+      if ((rowspan > 1 || merged) && cellPayload.story) {
+        if (context.keepsBorders(cellPayload)) untouched.add(cellPayload.story);
+        else if (context.keepsSides(cellPayload)) crossed.add(cellPayload.story);
+      }
       for (let r = rowIndex; r < rowIndex + rowspan; r += 1) {
         occupied[r] ??= [];
         for (let c = column; c < column + colspan; c += 1) occupied[r][c] = true;
@@ -3550,7 +3558,7 @@ function tableFromPayload(context: SaveContext, payload: TablePayload): Table {
           ...anchor.cell,
           formatting: Object.keys(formatting).length > 0 ? formatting : undefined,
         });
-        stories.push(anchor.story);
+        stories.push(anchor.merged && anchor.story !== undefined ? { ...anchor.merged, part: anchor.story, starts: true } : anchor.story);
         col += anchor.colspan;
         continue;
       }
@@ -3564,7 +3572,10 @@ function tableFromPayload(context: SaveContext, payload: TablePayload): Table {
       else delete formatting.gridSpan;
       formatting.vMerge = 'continue';
       cells.push({ ...covering.cell, content: [], formatting });
-      stories.push(covering.story === undefined ? undefined : { covering: covering.story, rowOffset: rowIndex - covering.row });
+      const below = rowIndex - covering.row;
+      stories.push(covering.story === undefined ? undefined : covering.merged
+        ? { covering: covering.merged.covering, rowOffset: covering.merged.rowOffset + below, part: covering.story }
+        : { covering: covering.story, rowOffset: below });
       col += covering.colspan;
     }
 
@@ -3587,7 +3598,7 @@ function tableFromPayload(context: SaveContext, payload: TablePayload): Table {
     return row;
   });
 
-  const prefixHint = rowPayloads.flatMap((row) => Array.isArray(row.cells) ? row.cells : [])
+  const prefixHint = asString(payload.sourceTable) ?? rowPayloads.flatMap((row) => Array.isArray(row.cells) ? row.cells : [])
     .map((cell) => (asString(cell.tcPr?._sourceCellStory) ?? asString(cell.story))?.match(/^(.*:t\d+):r\d+c\d+(?:~\d+)?$/)?.[1])
     .find((prefix) => prefix !== undefined);
   const origin = matchSourceCells(context, cellStories, prefixHint);
@@ -3595,7 +3606,7 @@ function tableFromPayload(context: SaveContext, payload: TablePayload): Table {
     const opened = context.openedTable(origin.prefix) ?? origin.source;
     context.openedTables.set(payload, opened);
     const covered = opened === origin.source ? origin : matchSourceCells(context, cellStories, prefixHint, opened);
-    if (covered) restoreCoveredCells(rows, cellStories, covered, untouched, crossed);
+    if (covered) restoreCoveredCells(rows, cellStories, covered, untouched, crossed, asString(payload.sourceTable) !== undefined);
   }
   normalizeVMergeRuns(rows);
   const grid = Array.isArray(payload.grid)
@@ -3650,8 +3661,15 @@ function withoutLostDiagonals(
   return Object.keys(kept).length > 0 ? kept : undefined;
 }
 
-/** A projected cell's source: its own story, or the anchor story and row offset of the vertical merge it continues. */
-type TableCellSource = string | { covering: string; rowOffset: number } | undefined;
+/**
+ * A projected cell's source: its own story, or the anchor story and row offset of the vertical merge it continues.
+ * Below a split, `part` is the story of the cell that took the rest of the merge over, and that cell itself `starts` it.
+ */
+type TableCellSource = string | { covering: string; rowOffset: number; part?: string; starts?: true } | undefined;
+
+/** The story a projected cell holds, which a merge continuation has not. */
+const ownStory = (entry: TableCellSource): string | undefined =>
+  typeof entry === 'string' ? entry : entry?.starts ? entry.part : undefined;
 
 /** The cell sources of each projected table, so a later save that takes this projection as its base maps cells by story rather than position. */
 const projectedTableCells = new WeakMap<Table, ReadonlyArray<ReadonlyArray<TableCellSource>>>();
@@ -3858,13 +3876,15 @@ function isSourceRow(rows: readonly TableRow[], rowIndex: number, source: Table,
  * on the merged cell since. A row added since, and a cell the same one did not cover there, keep the copy of the merged cell.
  * The borders of the source count only while the table has the cells and the merged cell the borders it was opened with.
  * Where only its diagonals changed (`crossed`), each cell keeps its own sides and takes those diagonals.
+ * A part of a split table (`isPart`) has the cells it was opened with when its rows stood together in the source.
  */
 function restoreCoveredCells(
   rows: readonly TableRow[],
   cellStories: ReadonlyArray<ReadonlyArray<TableCellSource>>,
   origin: SourceCells,
   untouched: ReadonlySet<string>,
-  crossed: ReadonlySet<string>
+  crossed: ReadonlySet<string>,
+  isPart: boolean
 ): void {
   const { source, located, cells } = origin;
   const columns = rows.map(gridStarts);
@@ -3872,12 +3892,13 @@ function restoreCoveredCells(
   for (const entry of cellStories.flat()) {
     if (typeof entry === 'object') spans.set(entry.covering, (spans.get(entry.covering) ?? 1) + 1);
   }
-  const isAsOpened = rows.length === source.rows.length && cells.every((row, rowIndex) =>
-    row.length === source.rows[rowIndex]!.cells.length && row.every((at, cellIndex) => at?.row === rowIndex && at.cell === cellIndex));
+  const from = isPart ? cells[0]?.[0]?.row ?? 0 : 0;
+  const isAsOpened = (isPart || rows.length === source.rows.length) && cells.every((row, rowIndex) =>
+    row.length === source.rows[from + rowIndex]?.cells.length && row.every((at, cellIndex) => at?.row === from + rowIndex && at.cell === cellIndex));
   if (isAsOpened) cellStories.forEach((row, rowIndex) => row.forEach((entry, cellIndex) => {
     if (typeof entry !== 'string' || !crossed.has(entry)) return;
     const cell = rows[rowIndex]!.cells[cellIndex]!;
-    const borders = withDiagonalsOf(cell.formatting?.borders, source.rows[rowIndex]!.cells[cellIndex]!.formatting?.borders);
+    const borders = withDiagonalsOf(cell.formatting?.borders, source.rows[from + rowIndex]!.cells[cellIndex]!.formatting?.borders);
     rows[rowIndex]!.cells[cellIndex] = { ...cell, formatting: { ...cell.formatting, borders } };
   }));
   const isNew = (rowIndex: number, cellIndex: number) =>
@@ -3899,26 +3920,27 @@ function restoreCoveredCells(
       const own = source.rows[at.row]!.cells[at.cell]!;
       const before = source.rows[owner.row]!.cells[owner.cell]!;
       const merged = rows[rowIndex]!.cells[cellIndex]!;
+      const story = entry.part ?? entry.covering;
       if (!known && !isSourceRow(rows, rowIndex, source, at.row, sameSpan)) {
         // Only a cell without a tracked change of its own lets a row that is covered whole stay merged.
         const changed = changedKeys(trackedChanges(before), trackedChanges(merged));
         rows[rowIndex]!.cells[cellIndex] = { ...merged, propertyChanges: undefined, structuralChange: undefined, ...changed };
         return;
       }
-      const borders = isAsOpened && untouched.has(entry.covering) ? own.formatting?.borders
-        : isAsOpened && crossed.has(entry.covering) ? withDiagonalsOf(merged.formatting?.borders, own.formatting?.borders)
+      const borders = isAsOpened && untouched.has(story) ? own.formatting?.borders
+        : isAsOpened && crossed.has(story) ? withDiagonalsOf(merged.formatting?.borders, own.formatting?.borders)
         : merged.formatting?.borders;
       rows[rowIndex]!.cells[cellIndex] = {
         ...own,
         leadingBookmarks: merged.leadingBookmarks,
-        content: isBlank(own) ? own.content : [],
+        content: entry.starts ? merged.content : isBlank(own) ? own.content : [],
         ...changedKeys(trackedChanges(before), trackedChanges(merged)),
         formatting: {
           ...own.formatting,
           ...changedKeys(before.formatting, merged.formatting),
           borders,
           gridSpan: merged.formatting?.gridSpan,
-          vMerge: 'continue',
+          vMerge: merged.formatting?.vMerge,
         },
       };
     });
@@ -4136,7 +4158,8 @@ function collectBaseStories(
       const recorded = projectedTableCells.get(block);
       if (recorded) {
         recorded.forEach((row, rowIndex) => row.forEach((entry, cellIndex) => {
-          if (typeof entry === 'string') visit(entry, block.rows[rowIndex]!.cells[cellIndex]!.content);
+          const story = ownStory(entry);
+          if (story !== undefined) visit(story, block.rows[rowIndex]!.cells[cellIndex]!.content);
         }));
         continue;
       }
@@ -5673,7 +5696,8 @@ class SaveContext {
         const seeded = seededCellIndices(source.table);
         recorded.forEach((row, rowIndex) => row.forEach((entry, cellIndex) => {
           const cell = baseline!.rows[rowIndex]?.[seeded[rowIndex]?.indexOf(cellIndex) ?? -1];
-          if (typeof entry === 'string' && cell) this.sourceCells.set(entry, cell);
+          const story = ownStory(entry);
+          if (story !== undefined && cell) this.sourceCells.set(story, cell);
         }));
       } else {
         baseline.rows.forEach((row, rowIndex) => {
@@ -5703,6 +5727,8 @@ class SaveContext {
 
   /** Which opened table `payload` is. One added since is told by its place, as its first cell has it. */
   tableOrigin(payload: TablePayload): Pick<ProjectedBlockMemo, 'tableSourcePrefix' | 'isOpenedTable'> {
+    const split = asString(payload.sourceTable);
+    if (split !== undefined) return { tableSourcePrefix: split, isOpenedTable: true };
     const stories = (Array.isArray(payload.rows) ? payload.rows : [])
       .flatMap((row) => Array.isArray(row.cells) ? row.cells : []).map((cell) => asString(cell.story));
     // The story of a cell that an edit added ends in `~` and the client.

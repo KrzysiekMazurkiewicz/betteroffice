@@ -182,7 +182,7 @@ function tableContext(engine: DocxWorkerCommandEngine, story: string): DocxComma
   }
   const ownNoWrap = (properties?._originalFormatting as { noWrap?: unknown } | null | undefined)?.noWrap;
   const verticalAlign = properties?.verticalAlign;
-  const splitTableRefusal = tableSplitRefusal(payload);
+  const splitTableRefusal = tableSplitRefusal(engine, { story: focused.story, tableIndex: focused.tableIndex }, payload);
   const multiCell = !!(sameTable && selected && (selected.anchor.row !== selected.head.row ||
     selected.anchor.column !== selected.head.column));
   return {

@@ -214,7 +214,7 @@ export function preflightTableCommand(
   }
   if (command.kind === 'splitTable') {
     const payload = engine.tablePayload(resolved.table.story, resolved.table.tableIndex) as TablePayload | null;
-    const reason = payload && tableSplitRefusal(payload);
+    const reason = payload && tableSplitRefusal(engine, resolved.table, payload);
     if (reason) return { reason };
   }
   if (command.kind === 'setTableProperties' && command.payload.expectVersion !== undefined &&
@@ -295,10 +295,19 @@ function sortedOrder(
     ? order : 'range-across-rows';
 }
 
-/** Halves of a floating table would overlap, and a field owns the table in its result. */
-export function tableSplitRefusal(payload: TablePayload & { blockId?: unknown }): TableSplitRefusal | null {
+/**
+ * Halves of a floating table would overlap, a field owns the table in its result, and saving the halves
+ * would lose what a merged cell hides in the cells below its first row.
+ */
+export function tableSplitRefusal(
+  engine: DocxWorkerCommandEngine,
+  table: YrsTableLoc,
+  payload: TablePayload & { blockId?: unknown }
+): TableSplitRefusal | null {
   if (payload.blockId !== undefined) return 'field-result-table';
-  return payload.tblPr?.floating ? 'floating-table' : null;
+  if (payload.tblPr?.floating) return 'floating-table';
+  const merged = !isUnavailableTablePayload(payload) && payload.rows.some((row) => row.cells?.some((cell) => Number(cell.tcPr?.rowspan) > 1));
+  return merged && engine.tableHidesContent(table) ? 'hidden-content' : null;
 }
 
 /** @internal The last row a cell of `range` starts in. Word gives no height to the rows below it and leaves their page breaks alone. */
