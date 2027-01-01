@@ -10,7 +10,7 @@ import { planResidentListChanges } from './residentCommandLists';
 import { breakRefusedWhileSuggesting, leadingBlockCount } from './sectionBreak';
 import { tableBoundaryDeleteTarget } from './tableBoundaryDelete';
 import { stateVectorClock } from '../collaboration/protocol';
-import type { YrsInlineFormatDelta, YrsLoc, YrsParagraphAttrs, YrsRunMark, YrsSelectionContext, YrsStoryRange, YrsStorySegment } from './index';
+import type { YrsInlineFormatDelta, YrsLoc, YrsParagraphAttrs, YrsRunMark, YrsSelectionContext, YrsStoryRange, YrsStorySegment, YrsTableReceipt } from './index';
 import {
   commandSelectionRange, mintCommandSelection, readCommandSelection, registerCommandAnchorState, resolveCommandSelection,
   stickyPositionKey,
@@ -201,6 +201,8 @@ const boolean = (value: unknown) => typeof value === 'boolean';
 const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value);
 const positive = (value: unknown) => number(value) && (value as number) > 0 && Number.isFinite((value as number) * 2);
 const MIN_ROW_TWIPS = 15;
+/** What stands between two cells in text: a paragraph mark, a tab or one character. */
+const cellSeparator = (value: unknown) => typeof value === 'string' && /^(?:paragraph|tab|[^\p{Cc}\p{Cs}])$/u.test(value);
 const oneOf = (...values: string[]) => (value: unknown) => typeof value === 'string' && values.includes(value);
 
 function validDelta(value: unknown): value is YrsInlineFormatDelta {
@@ -394,7 +396,7 @@ const DOCX_COMMAND_POLICIES = {
   insertTableRow: { keys: ['side'] }, insertTableColumn: { keys: ['side'] },
   deleteTableRow: { keys: [] }, deleteTableColumn: { keys: [] }, deleteTable: { keys: [] },
   autoFitTable: { keys: [] },
-  convertTableToText: { keys: ['separator', 'nestedTables'] },
+  convertTableToText: { keys: ['separator', 'nestedTables'] }, convertTextToTable: { keys: ['separator', 'columns'] },
   mergeTableCells: { keys: [] }, splitTableCell: { keys: ['rows', 'columns'] }, setTableCellShading: { keys: ['color'] },
   setTableBorders: { keys: ['borders'] }, setTableHeaderRows: { keys: ['count'] }, setTableProperties: { keys: ['op', 'patch', 'expectVersion'] },
   resizeObject: { keys: ['handle', 'widthEmu', 'heightEmu', 'widthTwips', 'columnEdge', 'deltaTwips', 'paintedRowTwips', 'rowDeltaTwips', 'hOffsetEmu', 'vOffsetEmu', 'expectVersion'], exact: true },
@@ -583,8 +585,12 @@ function validCommandIntent(
       if (!oneOf('left', 'right')(payload.side)) return refuse('invalid-payload');
       break;
     case 'convertTableToText':
-      if (!string(payload.separator) || !(['paragraph', 'tab'].includes(payload.separator) || /^[^\p{Cc}\p{Cs}]$/u.test(payload.separator)) ||
+      if (!cellSeparator(payload.separator) ||
         (payload.nestedTables !== undefined && !boolean(payload.nestedTables))) return refuse('invalid-payload');
+      break;
+    case 'convertTextToTable':
+      if (!cellSeparator(payload.separator)) return refuse('invalid-payload');
+      if (payload.columns !== undefined && !(Number.isInteger(payload.columns) && Number(payload.columns) >= 1 && Number(payload.columns) <= 63)) return refuse('invalid-table-size');
       break;
     case 'splitTableCell':
       if (![payload.rows, payload.columns].every(entry => typeof entry === 'number' && Number.isSafeInteger(entry) && entry >= 1 && entry <= 1000) || Number(payload.rows) * Number(payload.columns) > 10_000) return refuse('invalid-table-size');
@@ -1149,6 +1155,10 @@ export function preflightDocxCommand(
     if (splits && splitMovesSectionEnd(segments, start.offset, end.offset, command.payload.suggesting !== undefined,
       command.kind === 'pasteFragment' && clipboardFragmentHasPictures(command.payload.fragment)) && holdsUnlistedParagraphs(engine.paragraphIdentities())) return refuse('unsupported-section-end');
   }
+  if (command.kind === 'convertTextToTable') {
+    if (command.payload.suggesting !== undefined) return refuse('unsupported-suggesting');
+    if (collapsed(resolved.range)) return refuse('text-selection-required');
+  }
   const cellDelete = command.kind === 'deleteBackward' || command.kind === 'deleteForward';
   const paragraphs = PARAGRAPH_FORMATTING.has(command.kind);
   let cellRanges = (paragraphs || INLINE_FORMATTING.has(command.kind) ||
@@ -1377,7 +1387,7 @@ function markDelta(mark: YrsRunMark, context: NonNullable<ReturnType<typeof proj
   }
 }
 
-const DISCRETE_COMMANDS = new Set(['setTabStops', 'removeTabStop', 'toggleList', 'changeIndent', 'insertImage', 'moveEmbed', 'insertTable',
+const DISCRETE_COMMANDS = new Set(['setTabStops', 'removeTabStop', 'toggleList', 'changeIndent', 'insertImage', 'moveEmbed', 'insertTable', 'convertTextToTable',
   'pasteFragment', 'replacePasteFragment', 'insertPageBreak', 'insertSectionBreak', 'lineBreak']);
 
 type TabStops = ReturnType<typeof nativeTabStops>;
@@ -1802,6 +1812,13 @@ function applyPreparedDocxCommand(
     ((command.kind === 'deleteBackward' || command.kind === 'deleteForward') && prepared.cellRanges !== undefined);
   if (discrete || ownStep) engine.addUndoBoundary();
   const caret = (at: YrsLoc) => publish({ anchor: at, focus: at }, true);
+  const caretInFirstCell = ({ table, createdStoryIds: [story] }: YrsTableReceipt) => {
+    const paragraph = story ? engine.paragraphs(story)[0] : undefined;
+    if (!story || !paragraph) throw new Error('Table receipt lacks cell');
+    const cell = { ...table, row: 0, column: 0 };
+    engine.setCellSelection({ anchor: cell, head: cell });
+    caret({ story, paraId: paragraph.paraId, offset: 0 });
+  };
   let replacePasteRefused: 'nothing-to-undo' | 'paste-changed' | null = null;
   let pastedOver: YrsStoryRange | null = null;
   let pastedMarks: DocxStoredMarks | null = null;
@@ -1951,13 +1968,7 @@ function applyPreparedDocxCommand(
         if (!receipt.range) throw new Error('Image receipt lacks range');
         caret({ story: receipt.range.story, ...receipt.range.end });
       } else if (command.kind === 'insertTable') {
-        const receipt = engine.insertTable(at, command.payload.rows, command.payload.columns, command.payload.suggesting);
-        const story = receipt.createdStoryIds[0];
-        const paragraph = story ? engine.paragraphs(story)[0] : undefined;
-        if (!story || !paragraph) throw new Error('Table receipt lacks cell');
-        const cell = { ...receipt.table, row: 0, column: 0 };
-        engine.setCellSelection({ anchor: cell, head: cell });
-        caret({ story, paraId: paragraph.paraId, offset: 0 });
+        caretInFirstCell(engine.insertTable(at, command.payload.rows, command.payload.columns, command.payload.suggesting));
       } else {
         if (command.kind === 'insertPageBreak') {
           const target = engine.insertPageBreak(at);
@@ -1968,6 +1979,19 @@ function applyPreparedDocxCommand(
           caret(engine.splitSection(at, properties, command.payload.type));
         }
       }
+      break;
+    }
+    case 'convertTextToTable': {
+      const { start, end, story } = range;
+      const spans = engine.geometryReader.paragraphSpans(story);
+      const at = spans.findIndex((span) => span.paraId === end.paraId);
+      // A selection that ends where a paragraph starts holds nothing of that paragraph.
+      const last = spans[end.offset === 0 && end.paraId !== start.paraId ? at - 1 : at];
+      if (!last) throw new Error('Selection lacks its last paragraph');
+      const { separator, columns } = command.payload;
+      const receipt = engine.textToTable(story, start.paraId, last.paraId, separator, columns);
+      state.storedMarks = null;
+      caretInFirstCell(receipt);
       break;
     }
     case 'autoFitTable':
