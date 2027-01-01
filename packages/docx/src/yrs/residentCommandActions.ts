@@ -2,7 +2,7 @@ import { docxInputText } from '../../../../shared/docxText';
 import { isEngineTrap } from '../../../../shared/office-session/trap';
 import { applyCommandBatch, commandBatchRequest } from './residentCommandBatches';
 import { isTableUnavailableRefusal } from './tableUnavailable';
-import { isCellHasNoStoryRefusal } from './cellRefusal';
+import { isCellHasNoStoryRefusal, tableConversionRefusal } from './cellRefusal';
 import { createProposalRegistry } from './proposals';
 import { applyReviewCommand, grantedHostProposal, preflightReviewCommand, reviewCommandKeys, type ReviewCommand } from './residentReviewCommands';
 import { applyListToggle } from './listCommands';
@@ -394,6 +394,7 @@ const DOCX_COMMAND_POLICIES = {
   insertTableRow: { keys: ['side'] }, insertTableColumn: { keys: ['side'] },
   deleteTableRow: { keys: [] }, deleteTableColumn: { keys: [] }, deleteTable: { keys: [] },
   autoFitTable: { keys: [] },
+  convertTableToText: { keys: ['separator', 'nestedTables'] },
   mergeTableCells: { keys: [] }, splitTableCell: { keys: ['rows', 'columns'] }, setTableCellShading: { keys: ['color'] },
   setTableBorders: { keys: ['borders'] }, setTableHeaderRows: { keys: ['count'] }, setTableProperties: { keys: ['op', 'patch', 'expectVersion'] },
   resizeObject: { keys: ['handle', 'widthEmu', 'heightEmu', 'widthTwips', 'columnEdge', 'deltaTwips', 'paintedRowTwips', 'rowDeltaTwips', 'hOffsetEmu', 'vOffsetEmu', 'expectVersion'], exact: true },
@@ -580,6 +581,10 @@ function validCommandIntent(
       break;
     case 'insertTableColumn':
       if (!oneOf('left', 'right')(payload.side)) return refuse('invalid-payload');
+      break;
+    case 'convertTableToText':
+      if (!string(payload.separator) || !(['paragraph', 'tab'].includes(payload.separator) || /^[^\p{Cc}\p{Cs}]$/u.test(payload.separator)) ||
+        (payload.nestedTables !== undefined && !boolean(payload.nestedTables))) return refuse('invalid-payload');
       break;
     case 'splitTableCell':
       if (![payload.rows, payload.columns].every(entry => typeof entry === 'number' && Number.isSafeInteger(entry) && entry >= 1 && entry <= 1000) || Number(payload.rows) * Number(payload.columns) > 10_000) return refuse('invalid-table-size');
@@ -1433,7 +1438,7 @@ export function applyDocxCommand(
     // into a table cell that has no story, before it writes anything; no command writes before its
     // first table operation (TABLE-COMMANDS.md).
     const reason = isTableUnavailableRefusal(error) ? 'table-unavailable' : engine.proposalEngine.version() !== version ? null
-      : isLockedContentRefusal(error) ? 'locked-target' : isCellHasNoStoryRefusal(error) ? 'unsupported' : null;
+      : isLockedContentRefusal(error) ? 'locked-target' : isCellHasNoStoryRefusal(error) ? 'unsupported' : tableConversionRefusal(error);
     if (!reason) throw error;
     const corrected = state.selection ? readCommandSelection(engine, state) : null;
     return { status: 'refused', reason, selection: corrected?.ok ? corrected.selection : null,
@@ -1967,7 +1972,7 @@ function applyPreparedDocxCommand(
     }
     case 'autoFitTable':
     case 'insertTableRow': case 'insertTableColumn': case 'deleteTableRow': case 'deleteTableColumn':
-    case 'deleteTable': case 'mergeTableCells': case 'splitTableCell': case 'setTableCellShading': case 'setTableBorders': case 'setTableProperties':
+    case 'deleteTable': case 'convertTableToText': case 'mergeTableCells': case 'splitTableCell': case 'setTableCellShading': case 'setTableBorders': case 'setTableProperties':
     case 'setTableHeaderRows': {
       if (!prepared.table) throw new Error('Prepared command lacks table target');
       const focus = selection.focus;

@@ -197,6 +197,9 @@ pub(crate) struct RowLayout {
 pub(crate) struct TableLayout {
     pub grid_columns: u32,
     pub rows: Vec<RowLayout>,
+    /// Bookmark boundaries stand between its rows or cells.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bookmarks: bool,
 }
 
 impl TableLayout {

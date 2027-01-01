@@ -370,6 +370,16 @@
       "allowRowBreak": "Zeilenwechsel auf Seiten zulassen",
       "columnWidth": "Spaltenbreite"
     },
+    "tableConversion": {
+      "toText": "Tabelle in Text umwandeln",
+      "separator": "Trennzeichen",
+      "paragraph": "Absatzmarke",
+      "tab": "Tabulator",
+      "semicolon": "Semikolon",
+      "other": "Anderes Zeichen",
+      "character": "Zeichen",
+      "nestedTables": "Auch Tabellen in Zellen umwandeln"
+    },
     "tableSort": {
       "title": "Tabelle sortieren",
       "sortBy": "Sortieren nach",
@@ -733,6 +743,7 @@
     "distributeRows": "Zeilen gleichmäßig verteilen",
     "distributeColumns": "Spalten gleichmäßig verteilen",
     "autoFit": "An Inhalt anpassen",
+    "convertToText": "In Text umwandeln...",
     "tableProperties": "Tabelleneigenschaften...",
     "tableAlignment": "Tabellenausrichtung",
     "alignTableLeft": "Tabelle links ausrichten",
@@ -921,6 +932,8 @@
       "lastColumn": "Eine Tabelle benötigt mindestens eine Spalte.",
       "mergedCells": "Die Tabelle enthält verbundene Zellen. Teilen Sie sie zuerst.",
       "pendingRevisions": "Die Tabelle enthält nachverfolgte Änderungen. Nehmen Sie sie zuerst an oder lehnen Sie sie ab.",
+      "tableContentNotKept": "Die Tabelle enthält etwas, das als Text nicht erhalten bleibt, zum Beispiel ein Inhaltssteuerelement ohne nachfolgenden Absatz.",
+      "listItemNotKept": "Ein Listenpunkt würde seine Nummer oder sein Aufzählungszeichen verlieren. Wählen Sie die Absatzmarke als Trennzeichen.",
       "tooFewRows": "Zum Sortieren sind außer der Überschrift mindestens zwei Zeilen nötig.",
       "rangeAcrossRows": "Eine Textmarke, ein Kommentar, ein Feld oder eine Bearbeitungsberechtigung erstreckt sich über mehrere Zeilen.",
       "notANumber": "Einige Werte können nicht als Zahlen gelesen werden.",

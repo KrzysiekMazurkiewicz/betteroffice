@@ -370,6 +370,16 @@
       "allowRowBreak": "Permitir quebra de linha entre páginas",
       "columnWidth": "Largura da coluna"
     },
+    "tableConversion": {
+      "toText": "Converter tabela em texto",
+      "separator": "Separador",
+      "paragraph": "Marca de parágrafo",
+      "tab": "Tabulação",
+      "semicolon": "Ponto e vírgula",
+      "other": "Outro caractere",
+      "character": "Caractere",
+      "nestedTables": "Converter também as tabelas dentro das células"
+    },
     "tableSort": {
       "title": "Classificar tabela",
       "sortBy": "Classificar por",
@@ -733,6 +743,7 @@
     "distributeRows": "Distribuir linhas uniformemente",
     "distributeColumns": "Distribuir colunas uniformemente",
     "autoFit": "Ajustar automaticamente ao conteúdo",
+    "convertToText": "Converter em texto...",
     "tableProperties": "Propriedades da tabela...",
     "tableAlignment": "Alinhamento da tabela",
     "alignTableLeft": "Alinhar tabela à esquerda",
@@ -921,6 +932,8 @@
       "lastColumn": "Uma tabela precisa de pelo menos uma coluna.",
       "mergedCells": "A tabela tem células mescladas. Divida-as primeiro.",
       "pendingRevisions": "A tabela tem alterações controladas. Aceite-as ou rejeite-as primeiro.",
+      "tableContentNotKept": "A tabela contém algo que o texto não consegue manter, como um controle de conteúdo sem um parágrafo depois dele.",
+      "listItemNotKept": "Um item de lista perderia o número ou o marcador. Escolha a marca de parágrafo como separador.",
       "tooFewRows": "Para classificar, são necessárias pelo menos duas linhas além do cabeçalho.",
       "rangeAcrossRows": "Um indicador, comentário, campo ou permissão de edição abrange várias linhas.",
       "notANumber": "Alguns valores não podem ser lidos como números.",
