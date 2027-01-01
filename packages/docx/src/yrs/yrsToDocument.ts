@@ -10,7 +10,7 @@ import { serializeRun } from '../docx/serializer';
 import { headerFooterFilename } from '../docx/rezip/parts';
 import { readDocxContainer } from '../docx/zipContainer';
 import { headerFooterAliasOf, markHeaderFooterAlias } from '../docx/headerFooterAliasProjection';
-import { markCopiedRevisionInfos, markRevisionInfo } from '../docx/sessionRevisionIds';
+import { markCopiedGridChange, markCopiedRevisionInfos, markRevisionInfo } from '../docx/sessionRevisionIds';
 import { addedFootnoteIds } from './addedFootnotes';
 import { headerFooterStory, sessionMaterializedSource, sessionSourcePackage } from './sessionInternals';
 import {
@@ -3857,9 +3857,10 @@ function withDiagonalsOf(current: CellBorders, own: CellBorders): CellBorders {
   return Object.keys(borders).length > 0 ? borders : undefined;
 }
 
-/** Whether a cell holds nothing but empty paragraphs without a tracked change. */
+/** Whether a cell holds nothing but paragraphs without text or a tracked change. */
 const isBlank = ({ content }: TableCell): boolean => content.every((block) => block.type === 'paragraph' &&
-  block.content.length === 0 && !block.propertyChanges?.length && !block.pPrIns && !block.pPrDel);
+  block.content.every((item) => item.type === 'run' && item.content.every((part) => part.type === 'text' && part.text === '')) &&
+  !block.propertyChanges?.length && !block.pPrIns && !block.pPrDel);
 
 /**
  * Whether a row without a cell of its own from the source is row `sourceRow` there, and was covered whole there too: by
@@ -4040,6 +4041,26 @@ function restoreSplitTableBookmarks(context: SaveContext, prefix: string, halves
   if (origin) restoreTableBookmarks(joined, origin);
   for (const half of halves) delete half.trailingBookmarks;
   if (joined.trailingBookmarks) halves.at(-1)!.trailingBookmarks = joined.trailingBookmarks;
+}
+
+/** Gives each tracked change that a split copied to a later half an id of its own: one id cannot stand twice in a file. */
+function separateCopiedChanges(prefix: string, halves: readonly Table[]): void {
+  const known = new Set<number>();
+  halves.forEach((half, index) => {
+    const own: number[] = [];
+    const separate = <T extends { info: { id: number } }>(change: T): T => {
+      const { info } = change;
+      own.push(info.id);
+      return known.has(info.id) ? { ...change, info: markRevisionInfo({ ...info, id: fnv53(`${prefix}#${index}#${info.id}`) }, true) } : change;
+    };
+    if (half.gridChange !== undefined && index > 0) markCopiedGridChange(half);
+    if (half.propertyChanges) half.propertyChanges = half.propertyChanges.map(separate);
+    for (const cell of half.rows.flatMap((row) => row.cells)) {
+      if (cell.propertyChanges) cell.propertyChanges = cell.propertyChanges.map(separate);
+      if (cell.structuralChange) cell.structuralChange = separate(cell.structuralChange);
+    }
+    for (const id of own) known.add(id);
+  });
 }
 
 function pageBreakParagraph(): Paragraph {
@@ -6498,7 +6519,9 @@ class SaveContext {
       }
     }
     for (const [prefix, halves] of splitTables) {
-      if (halves.length > 1) restoreSplitTableBookmarks(this, prefix, halves);
+      if (halves.length < 2) continue;
+      restoreSplitTableBookmarks(this, prefix, halves);
+      separateCopiedChanges(prefix, halves);
     }
     const restored = restoreRawBlocks(blocks, baseBlocks ?? [], storyId);
     const projected = withKeptBlockCounts(

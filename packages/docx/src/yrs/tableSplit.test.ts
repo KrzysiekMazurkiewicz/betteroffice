@@ -204,6 +204,74 @@ test('each cell of a split merge keeps the borders it has in the file', async ()
   }
 }, TIMEOUT);
 
+/** The columns that the tracked change of a grid had before. */
+const changedWidths = (xml: string): number[] =>
+  [...(/<w:tblGridChange.*?<\/w:tblGridChange>/s.exec(xml)?.[0] ?? '').matchAll(/<w:gridCol w:w="(\d+)"/g)].map(([, width]) => Number(width));
+/** The ids of the tracked changes in the body, in order. */
+const revisionIds = (saved: Uint8Array): number[] =>
+  [...xmlOf(saved).matchAll(/<w:(?:ins|del|\w+Change)\b[^>]*? w:id="(\d+)"/g)].map(([, id]) => Number(id));
+
+test('each half of a split table has changes with ids of their own', async () => {
+  const by = (id: number) => `w:id="${id}" w:author="Ada" w:date="2026-01-01T00:00:00Z"`;
+  const grid = '<w:tblGridChange w:id="9"><w:tblGrid><w:gridCol w:w="1500"/><w:gridCol w:w="2500"/></w:tblGrid></w:tblGridChange>';
+  const source = docx(around(table(plain, `<w:tblPrChange ${by(5)}><w:tblPr><w:jc w:val="center"/></w:tblPr></w:tblPrChange>`)
+    .replace(/(<w:tblPrChange.*?<\/w:tblPrChange>)(<w:tblW[^>]*>)/, '$2$1').replace('</w:tblGrid><w:tr>', `${grid}</w:tblGrid><w:tr>`)));
+  const unique = (saved: Uint8Array, count: number) => {
+    const ids = revisionIds(saved);
+    expect(ids).toHaveLength(count);
+    expect(new Set(ids).size).toBe(count);
+    expect(xmlOf(saved).split('<w:tbl>').slice(1).map(changedWidths)).toEqual(Array.from({ length: count >> 1 }, () => [1500, 2500]));
+  };
+  for (const order of ['EC', 'CE']) {
+    const arm = await open(source);
+    const record: ResidentSaveRecord = { full: true };
+    unique(await save(arm, record), 2);
+    expect(split(arm, order[0]!).status).toBe('applied');
+    const once = await save(arm, record);
+    unique(once, 4);
+    expect(revisionIds(once).slice(0, 2).sort()).toEqual([5, 9]);
+    expect(split(arm, order[1]!).status).toBe('applied');
+    const twice = await save(arm, record);
+    unique(twice, 6);
+    expect(contentOf(await save(arm))).toBe(contentOf(twice));
+    execute(arm, command(arm, 'undo', {}));
+    unique(await save(arm, record), 4);
+
+    const reopened = await open(once);
+    expect(split(reopened, order[1]!).status).toBe('applied');
+    unique(await save(reopened), 6);
+
+    const first = arm.engine.paragraphs('body')[0]!;
+    execute(arm, command(arm, 'select', { selection: selection(first.paraId, 0, 0, 'body') }));
+    expect(execute(arm, command(arm, 'insertText', { text: 'New', suggesting: { name: 'Ada', date: '2026-01-01T00:00:00Z' } })).status).toBe('applied');
+    const ids = revisionIds(await save(arm, record));
+    expect([ids.length, new Set(ids).size]).toEqual([5, 5]);
+  }
+}, TIMEOUT);
+
+test('a split keeps row exceptions and grid changes whatever prefix names them', async () => {
+  const change = (w: string, date: string) => `<${w}:tblPrEx><${w}:shd ${w}:val="clear" ${w}:fill="11CC99"/><${w}:tblPrExChange ${w}:id="4" ${w}:author="Ada" ${date}>`
+    + `<${w}:tblPrEx><${w}:jc ${w}:val="center"/></${w}:tblPrEx></${w}:tblPrExChange></${w}:tblPrEx>`;
+  const grid = (w: string) => `<${w}:tblGridChange ${w}:id="9"><${w}:tblGrid><${w}:gridCol ${w}:w="1500"/><${w}:gridCol ${w}:w="2500"/></${w}:tblGrid></${w}:tblGridChange>`;
+  const utc = 'w16du:dateUtc="2026-03-01T10:00:00Z"';
+  for (const [w, date] of [['w', utc], ['q', utc], ['q', 'q:date="2026-03-01T10:00:00Z"']] as const) {
+    const body = around(table(plain).replace('</w:tblGrid>', `${grid(w)}</w:tblGrid>`).replace(`<w:tr>${cell('E')}`, `<w:tr>${change(w, date)}${cell('E')}`));
+    const parts = new Map(Object.entries(unzipContainer(docx(body))));
+    parts.set('word/document.xml', toBytes(xmlOf(docx(body)).replace('<w:document ', `<w:document xmlns:q="${W}" `
+      + 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:w16du="http://schemas.microsoft.com/office/word/2023/wordml/word16du" mc:Ignorable="w16du" ')));
+    const arm = await open(new Uint8Array(rezipPartsToArrayBuffer(parts)));
+    expect(split(arm, 'C').status).toBe('applied');
+    const saved = await save(arm);
+    for (const bytes of [saved, await save(await open(saved))]) {
+      const [, upper, lower] = xmlOf(bytes).split('<w:tbl>');
+      expect([changedWidths(upper!), changedWidths(lower!)]).toEqual([[1500, 2500], [1500, 2500]]);
+      expect(lower).toMatch(/<w:tblPrEx[ >][^]*<w:shd [^>]*11CC99[^]*<w:tblPrExChange [^>]*2026-03-01T10:00:00Z[^]*<w:jc w:val="center"\/>/);
+      expect(lower!.includes('w16du:dateUtc=')).toBe(date === utc);
+      expect(revisionIds(bytes)).toEqual([9, 10, 4]);
+    }
+  }
+}, TIMEOUT);
+
 test('a split keeps the exceptions of each row and the tracked change of the grid', async () => {
   const revision = (id: number) => `w:id="${id}" w:author="Ada" w:date="2026-01-01T00:00:00Z"`;
   const grid = '<w:tblGridChange w:id="9"><w:tblGrid><w:gridCol w:w="1500"/><w:gridCol w:w="2500"/></w:tblGrid></w:tblGridChange>';
@@ -218,7 +286,8 @@ test('a split keeps the exceptions of each row and the tracked change of the gri
   expect(split(arm, 'E').status).toBe('applied');
   const saved = await save(arm, record);
   const halves = xmlOf(saved).split('<w:tbl>').slice(1);
-  expect(halves.map((half) => half.split(grid).length - 1)).toEqual([1, 1]);
+  expect(halves.map((half) => changedWidths(half))).toEqual([[1500, 2500], [1500, 2500]]);
+  expect(revisionIds(saved)).toEqual([9, 10, 4]);
   expect(halves.map((half) => exceptions.map((own) => half.split(own).length - 1))).toEqual([[1, 0], [0, 1]]);
   expect(contentOf(await save(arm, record))).toBe(contentOf(saved));
   expect(contentOf(await save(await open(saved)))).toBe(contentOf(saved));
@@ -233,8 +302,7 @@ test('a split keeps the exceptions of each row and the tracked change of the gri
 
 test('the cell that continues a split merge keeps the paragraph format of the file', async () => {
   const center = '<w:pPr><w:spacing w:after="120"/><w:jc w:val="center"/><w:rPr><w:b/><w:color w:val="008000"/></w:rPr></w:pPr>';
-  const merged = (text: string, properties: string, format = '') =>
-    cell(text, properties).replace('<w:p>', `<w:p>${format}`).replace(run(''), '');
+  const merged = (text: string, properties: string, format = '') => cell(text, properties).replace('<w:p>', `<w:p>${format}`);
   const rows = [
     [merged('A', '<w:vMerge w:val="restart"/>'), 'B'], [merged('', '<w:vMerge/>', center), 'D'], [merged('', '<w:vMerge/>'), 'F'],
   ].map(([left, right]) => `<w:tr>${left}${cell(right!)}</w:tr>`).join('');
@@ -252,6 +320,21 @@ test('the cell that continues a split merge keeps the paragraph format of the fi
   const own = lower.match(/<w:p[ >].*?<\/w:p>/s)![0];
   expect(own).toContain('>Typed<');
   for (const property of ['<w:spacing w:after="120"/>', '<w:jc w:val="center"/>', '<w:color w:val="008000"/>']) expect(own).toContain(property);
+  expect(contentOf(await save(await open(saved)))).toBe(contentOf(saved));
+}, TIMEOUT);
+
+test('a split below a merged cell keeps the empty paragraphs it covers', async () => {
+  const format = '<w:pPr><w:spacing w:after="120"/><w:jc w:val="right"/><w:rPr><w:b/><w:color w:val="008000"/></w:rPr></w:pPr>';
+  const covered = `<w:p>${format}<w:r><w:rPr><w:i/></w:rPr><w:t></w:t></w:r></w:p><w:p>${format.replace('right', 'left')}<w:r/></w:p>`;
+  const rows = `<w:tr>${cell('A', '<w:vMerge w:val="restart"/>')}${cell('B')}</w:tr>`
+    + `<w:tr>${cell('', '<w:vMerge/>').replace(paragraph(''), covered)}${cell('D')}</w:tr><w:tr>${cell('E')}${cell('F')}</w:tr>`;
+  const arm = await open(docx(around(table(rows))));
+  expect(split(arm, 'E').status).toBe('applied');
+  const saved = await save(arm);
+  const upper = xmlOf(saved).split('<w:tbl>')[1]!;
+  expect(upper.match(/<w:spacing w:after="120"\/>/g)).toHaveLength(2);
+  expect(upper.match(/<w:color w:val="008000"\/>/g)).toHaveLength(2);
+  expect([...upper.matchAll(/<w:jc w:val="(\w+)"/g)].map(([, side]) => side)).toEqual(['right', 'left']);
   expect(contentOf(await save(await open(saved)))).toBe(contentOf(saved));
 }, TIMEOUT);
 
