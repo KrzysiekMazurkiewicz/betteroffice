@@ -26,8 +26,6 @@ export type FormulaErrorCode =
 const MAX_CODE = 2000;
 const MAX_PICTURE = 100;
 const MAX_NESTING = 32;
-/** Places that `ROUND` rounds to. */
-const MAX_PLACES = 300;
 /** Formulas that wait for one another. */
 const MAX_CHAIN = 50;
 /** Cells read and characters of code calculated for one table. */
@@ -100,11 +98,7 @@ const FUNCTIONS: Record<string, { count: number; run: (args: (() => Exact)[]) =>
   SIGN: { count: 1, run: ([x]) => exactNumber(signOf(x!())) },
   NOT: { count: 1, run: ([x]) => truth(!isTrue(x!())) },
   MOD: { count: 2, run: ([x, y]) => remainder(x!(), divisor(y!())) },
-  ROUND: { count: 2, run: ([x, digits]) => {
-    const value = x!();
-    const places = approximate(truncated(digits!()));
-    return places > MAX_PLACES ? value : roundedTo(value, Math.max(places, -MAX_PLACES));
-  } },
+  ROUND: { count: 2, run: ([x, digits]) => roundedTo(x!(), approximate(truncated(digits!()))) },
   AND: { count: 2, run: ([x, y]) => truth(isTrue(x!()) && isTrue(y!())) },
   OR: { count: 2, run: ([x, y]) => truth(isTrue(x!()) || isTrue(y!())) },
   IF: { count: 3, run: ([test, then, otherwise]) => isTrue(test!()) ? then!() : otherwise!() },

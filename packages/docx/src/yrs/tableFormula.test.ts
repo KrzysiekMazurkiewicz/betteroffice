@@ -87,6 +87,20 @@ test('decimal_amounts_are_calculated_exactly', () => {
   expect(calculate([...shares, ['?']], '=PRODUCT(ABOVE) \\# "0,00000"')).toBe('0,22229');
 });
 
+test('very_small_and_very_large_numbers_are_not_lost_on_the_way', () => {
+  for (const [formula, value] of [
+    ['=ROUND((10^-303)^0,5*10^152;2)', '3,16'], ['=ROUND((10^-303)^0,001;2)', '0,5'], ['=ROUND((10^-400)^0,001;2)', '0,4'], ['=ROUND((3*10^-4001)^0,0001;3)', '0,398'],
+    ['=ROUND((3*10^4001)^0,0001;3)', '2,513'], ['=ROUND((10^-303)^-0,001;2)', '2,01'], ['=ROUND((-(3*10^-400))^3*10^1200;0)', '-27'],
+    ['=ROUND(2^0,5*10^-303*10^303;2)', '1,41'], ['=ROUND((2^0,5*10^-303)^0,001;3)', '0,498'], ['=IF(0,5^(10^9+0,5)<10^-200;1;0)', '1'],
+    ['=ROUND(10^-302;301)*10^302', '0'], ['=ROUND(10^-302;302)*10^302', '1'], ['=ROUND(10^300;-301)/10^300', '0'], ['=ROUND(6*10^300;-301)/10^300', '10'],
+    ['=IF(ROUND(1/3;301)*3=1;100;0)', '0'], ['=IF(ROUND(1/3;5000)*3=1;100;0)', '0'], ['=ROUND(2,5;10^9)', '2,5'], ['=ROUND(2,5;-10^9)', '0'],
+  ]) expect([formula, calculate([['?']], formula!)]).toEqual([formula, value]);
+  // Too many digits to keep, which the number itself would not say.
+  for (const [formula, code] of [['=ROUND(1/3;10^9)', 'too-complex'], ['=ROUND(2^0,5;400)', 'inexact'], ['=(1-10^-17)^(3*10^19)', 'inexact']]) {
+    expect([formula, refusal(() => calculate([['?']], formula!))]).toEqual([formula, code]);
+  }
+});
+
 test('pictures_format_with_polish_and_english_separators', () => {
   for (const [value, picture, shown] of [
     [1234567.891, '# ##0,00', '1\u00a0234\u00a0567,89'], [5, '# ##0,00', '5,00'], [1234.5, '#,##0.00', '1,234.50'], [1234.5, '#.##0,00', '1.234,50'],

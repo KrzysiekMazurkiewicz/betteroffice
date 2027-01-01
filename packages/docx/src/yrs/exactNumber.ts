@@ -36,6 +36,8 @@ const size = (value: bigint) => value < 0n ? -value : value;
 /** The bits of a whole number above zero, up to three too many. */
 const bitsOf = (value: bigint) => value.toString(16).length * 4;
 const longest = ({ above, below }: Fraction) => bitsOf(size(above) > below ? size(above) : below);
+/** The power of two near a fraction above zero, up to four too high or too low. */
+const powerOfTwo = ({ above, below }: Fraction) => bitsOf(above) - bitsOf(below);
 
 function exact(above: bigint, below: bigint): Exact {
   if (size(above) >= LIMIT || below >= LIMIT) throw new ExactSizeError(size(above) / below >= 10n ** 15n);
@@ -76,8 +78,10 @@ export function exactNumber(text: string | number): Exact {
 
 /** The closest binary number, or nearly. */
 export function approximate({ above, below }: Fraction): number {
-  const excess = BigInt(Math.max(0, longest({ above, below }) - 1000));
-  return Number(above >> excess) / Number(below >> excess);
+  // Each side loses only its own last bits: with those of the longer one, the other could be nothing.
+  const [top, bottom] = [size(above), below].map((value) => Math.max(0, bitsOf(value) - 100)) as [number, number];
+  const half = Math.trunc((top - bottom) / 2);
+  return Number(above >> BigInt(top)) / Number(below >> BigInt(bottom)) * 2 ** half * 2 ** (top - bottom - half);
 }
 
 const signOfFraction = ({ above }: Fraction) => above > 0n ? 1 : above < 0n ? -1 : 0;
@@ -136,11 +140,17 @@ export function scaledTo(value: Exact, digits: number): bigint {
   });
 }
 
+/** More decimal places than a number below {@link LIMIT} can have before its point. */
+const MAX_PLACES = Math.ceil(MAX_BITS * Math.log10(2)) + 1;
+
 /** Halves go away from zero; `digits` below zero round tens and hundreds. */
 export function roundedTo(value: Exact, digits: number): Exact {
-  const scale = 10n ** BigInt(Math.abs(digits));
-  const rounded = scaledTo(value, digits);
-  return digits < 0 ? exact(rounded * scale, 1n) : exact(rounded, scale);
+  // A number that so many places do not change is not changed by more, and any other is too long.
+  const places = Math.max(-MAX_PLACES, Math.min(digits, MAX_PLACES));
+  const scale = 10n ** BigInt(Math.abs(places));
+  const rounded = scaledTo(value, places);
+  if (places < 0) return exact(rounded * scale, 1n);
+  return !value.off && rounded * value.below === value.above * scale ? value : exact(rounded, scale);
 }
 
 function inLowestTerms({ above, below }: Fraction): Fraction {
@@ -181,21 +191,26 @@ export function power(a: Exact, by: Exact): Exact {
   if (a.root && !by.off) return power(a.root.of, multiply(a.root.to, by));
   const found = a.off || by.off ? null : raisedExactly(a, by);
   if (found) return found;
-  const [base, exponent] = [approximate(a), approximate(by)];
-  const result = base ** exponent;
+  // A base that binary numbers cannot hold is taken as `base` times two to the power `shift`.
+  const near = a.above === 0n ? 0 : powerOfTwo(sizeOf(a));
+  const shift = Math.abs(near) < 900 ? 0 : near - 4 * Math.sign(near);
+  const base = approximate(shift < 0 ? { above: a.above << BigInt(-shift), below: a.below } : { above: a.above, below: a.below << BigInt(shift) });
+  const exponent = approximate(by);
+  const result = base ** exponent * 2 ** (shift * exponent);
   if (!Number.isFinite(result)) throw new ExactSizeError(true);
+  const least = less(sizeOf(a), offOf(a));
+  if (least.above <= 0n) throw new InexactError();
+  const baseOff = a.off ? approximate(times(a.off, overturned(least))) * 1.01 : 0;
+  const exponentOff = by.off ? approximate(by.off) * 1.01 : 0;
+  const change = Math.abs(exponent) * (BINARY_ERROR + baseOff) +
+    (Math.abs(Math.log(Math.abs(base)) + shift * Math.LN2) + baseOff) * (Math.abs(exponent) * BINARY_ERROR + exponentOff);
   const root = !a.off && !by.off && a.above > 0n ? { of: a, to: by } : undefined;
   // Below this, binary numbers lose digits and then become zero.
-  if (Math.abs(result) < 1e-280) {
+  if (Math.log(Math.abs(result)) + change < Math.log(1e-280)) {
     if (!root) throw new InexactError();
     const tiny = exactNumber('1e-280');
     return { ...tiny, off: tiny, root };
   }
-  const [baseOff, exponentOff] = [a, by].map((value) => value.off ? approximate(value.off) * 1.01 : 0) as [number, number];
-  const least = Math.abs(base) - baseOff;
-  if (least <= 0) throw new InexactError();
-  const change = Math.abs(exponent) * (BINARY_ERROR + baseOff / least) +
-    (Math.abs(Math.log(Math.abs(base))) + baseOff / least) * (Math.abs(exponent) * BINARY_ERROR + exponentOff);
   if (!(change < 1)) throw new InexactError();
   const off = exactNumber(String(Math.abs(result) * (Math.expm1(change * 1.01) + POWER_ERROR)));
   return { ...within(exactNumber(String(result)), off), root };
