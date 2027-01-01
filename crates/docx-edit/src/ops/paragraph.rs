@@ -824,8 +824,8 @@ impl EditingDoc {
             {
                 let original = previous.get("_originalFormatting");
                 let styles = source.story_styles(&target.story_id);
-                let before = inherited_indents(&styles, style, Some(&num_pr));
-                let after = inherited_indents(&styles, style, None);
+                let before = inherited_indents(&styles, Some(style), Some(&num_pr));
+                let after = inherited_indents(&styles, Some(style), None);
                 let unchanged = |key: &str| {
                     previous.get(key) == before[key].as_ref()
                         && !direct_indent(original, key)
@@ -1167,12 +1167,12 @@ fn numbering_off(num_pr: Option<&Any>) -> Option<serde_json::Value> {
     crate::list_definitions::is_numbering_off(&value).then_some(value)
 }
 
-fn inherited_indents(
+pub(crate) fn inherited_indents(
     styles: &crate::seed::StyleResolver,
-    style_id: &str,
+    style_id: Option<&str>,
     direct_num_pr: Option<&serde_json::Value>,
 ) -> BTreeMap<&'static str, Option<Any>> {
-    let mut defaults = styles.paragraph_defaults(Some(style_id), direct_num_pr);
+    let mut defaults = styles.paragraph_defaults(style_id, direct_num_pr);
     let keys = [
         INDENT_LEFT,
         "indentRight",
@@ -1189,7 +1189,7 @@ fn inherited_indents(
         .collect()
 }
 
-fn direct_indent(original: Option<&Any>, key: &str) -> bool {
+pub(crate) fn direct_indent(original: Option<&Any>, key: &str) -> bool {
     matches!(original, Some(Any::Map(original))
         if present(original.get(key)).is_some()
             || (key == "hangingIndent" && present(original.get("indentFirstLine")).is_some()))
@@ -2029,7 +2029,7 @@ pub(crate) fn plan_paragraph_style<T: ReadTxn>(
     let retained_num_pr = properties.get("numPr").filter(|_| direct_numbering);
     let indents = if let Some(num_pr) = numbering_off(retained_num_pr) {
         let styles = source.story_styles(story_id);
-        inherited_indents(&styles, style_id, Some(&num_pr))
+        inherited_indents(&styles, Some(style_id), Some(&num_pr))
     } else {
         BTreeMap::new()
     };
