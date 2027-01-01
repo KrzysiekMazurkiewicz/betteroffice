@@ -193,6 +193,8 @@ export interface DocxCommandArgs {
   /** Changes the selected shape, or the one with a drawing `id`; what is left out stays. */
   setShape: DocxShapeChange & { id?: string };
   insertTable: { rows: number; columns: number };
+  /** `null` opens the dialog. The separator is `paragraph`, `tab` or one character. */
+  convertTextToTable: { separator: string; columns?: number } | null;
   insertPageBreak: null;
   /** Adds an empty footnote after the selection and puts the caret in it. */
   insertFootnote: null;
@@ -284,6 +286,7 @@ export interface DocxCommandValues {
   insertShape: null;
   setShape: null;
   insertTable: null;
+  convertTextToTable: null;
   insertPageBreak: null;
   insertFootnote: null;
   deleteFootnote: null;
