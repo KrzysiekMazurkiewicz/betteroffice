@@ -30,6 +30,8 @@ use crate::{
     out_len, revision_value, story_ref,
 };
 
+mod split;
+
 const TR_INS: &str = "trIns";
 const TR_DEL: &str = "trDel";
 
@@ -1619,6 +1621,7 @@ fn reset_cell_spans(mut cell: CellData) -> CellData {
     cell.tc_pr
         .entry("_sourceCellStory".to_owned())
         .or_insert(source_story);
+    cell.tc_pr.remove(split::MERGED_ROW);
     set_spans(&mut cell, 1, 1);
     cell.tc_pr.remove("colwidth");
     cell.tc_pr.remove("cellMarker");
@@ -3025,6 +3028,7 @@ impl EditingDoc {
                 {
                     data.tc_pr.remove("noWrap");
                 }
+                data.tc_pr.remove(split::MERGED_ROW);
                 set_spans(&mut data, rowspan, colspan);
                 if let Some(shading) = cell.shading.as_ref() {
                     data.tc_pr.insert(
@@ -6930,7 +6934,7 @@ mod tests {
         TableRange::cell(first(held))
     }
 
-    const EVERY_TABLE_COMMAND: [(&str, TableCommand); 19] = [
+    const EVERY_TABLE_COMMAND: [(&str, TableCommand); 20] = [
         ("insert_row", |doc, ctx, held| {
             doc.insert_row(ctx, &first(held), true)
         }),
@@ -6989,6 +6993,9 @@ mod tests {
         }),
         ("fit_table_columns", |doc, ctx, held| {
             doc.fit_table_columns(ctx, held, &[300.0, 400.0])
+        }),
+        ("split_table", |doc, ctx, held| {
+            doc.split_table(ctx, held, 1)
         }),
         ("set_table_properties", |doc, ctx, held| {
             let centred = HashMap::from([("justification".to_owned(), Any::from("center"))]);

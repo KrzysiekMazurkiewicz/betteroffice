@@ -8300,6 +8300,31 @@ fn has_content(value: &Value) -> bool {
     }
 }
 
+/// Whether the blocks of a cell are more than paragraphs without text: also references, bookmarks,
+/// comment ranges, tracked changes and raw XML.
+fn holds_more_than_blanks(blocks: Option<&Value>) -> bool {
+    let has = |value: &Value, key: &str| {
+        field(Some(value), key).is_some_and(|value| match value {
+            Value::Null => false,
+            Value::Array(values) => !values.is_empty(),
+            _ => true,
+        })
+    };
+    array(blocks).iter().any(|block| {
+        string(block.get("type")) != Some("paragraph")
+            || ["propertyChanges", "pPrIns", "pPrDel"]
+                .iter()
+                .any(|key| has(block, key))
+            || array(block.get("content")).iter().any(|item| {
+                string(item.get("type")) != Some("run")
+                    || array(item.get("content")).iter().any(|part| {
+                        string(part.get("type")) != Some("text")
+                            || string(part.get("text")) != Some("")
+                    })
+            })
+    })
+}
+
 /// Where each source cell of `table` sits on its grid, with the cell story seeding made for it.
 fn table_layout(table: &Value, story_id: &str, table_index: usize) -> TableLayout {
     let sources = source_cells(table);
@@ -8330,6 +8355,7 @@ fn table_layout(table: &Value, story_id: &str, table_index: usize) -> TableLayou
                         .map(|projected| {
                             table_cell_story_id(story_id, table_index, row_index, projected)
                         });
+                    let content = field(Some(cell), "content");
                     let layout = CellLayout {
                         column,
                         span,
@@ -8338,8 +8364,9 @@ fn table_layout(table: &Value, story_id: &str, table_index: usize) -> TableLayou
                             Some("continue") => SourceMerge::Continue,
                             _ => SourceMerge::None,
                         },
+                        hides: story.is_none() && holds_more_than_blanks(content),
                         story,
-                        content: has_content(field(Some(cell), "content").unwrap_or(&Value::Null)),
+                        content: has_content(content.unwrap_or(&Value::Null)),
                     };
                     column = column.saturating_add(span);
                     layout
