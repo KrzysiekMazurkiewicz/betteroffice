@@ -7,6 +7,7 @@ pub mod context;
 mod field_data;
 mod field_spans;
 pub mod foundation;
+mod mark_changes;
 mod note_parts;
 pub mod numbering;
 mod page_numbers;
@@ -95,8 +96,8 @@ pub use table::{
 };
 #[doc(hidden)]
 pub use unread::{
-    MarkChange, change_numbers, change_of_mark, holds_change, holds_unwritten, leaves_out,
-    may_hold_unwritten,
+    MarkChange, change_numbers, change_of_mark, holds_change, holds_nested_break, holds_unwritten,
+    leaves_out, may_hold_unwritten,
 };
 pub use watermark::serialize_watermark;
 pub use xml_writer::{XmlWriter, escape_xml, int_attr, js_number};
