@@ -37,8 +37,8 @@ describe('the closing section of a body that is written whole', () => {
     ['with elements the model does not hold', `<w:sectPr>${SECTION.slice(10, -11)}<w:formProt w:val="0"/></w:sectPr>`],
     ['that the model holds', SECTION],
   ] as const) it(`is kept ${name}`, async () => {
-    // The document does not know what an element of another namespace holds: a body with one is not written line by line.
-    const unknown = '<x:block xmlns:x="urn:example:unknown"><x:item/></x:block>';
+    // Markup in a comment can be taken for the markup of the body: a body with such a comment is not written line by line.
+    const unknown = '<!-- <w:p/> -->';
     const last = `<w:p w14:paraId="1A2B3C01">${text('Seed ')}</w:p>`;
     const session = await createYrsSession({ clientId: 7 });
     try {
