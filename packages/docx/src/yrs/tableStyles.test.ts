@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from 'bun:test';
-import { unzipContainer } from '../docx/wasm';
+import { rezipContainer, unzipContainer } from '../docx/wasm';
 import type { YrsCellBorders } from './index';
 import { TIMEOUT, closeCommandEngines, execute, openCommandEngine, selection } from './residentCommandTestSupport';
 import { projectDocxEditState } from './residentCommandEditState';
 import type { DocxCommandEnvelope } from './residentCommandProtocol';
 import type { TablePayload } from './storyPlainText';
+import { isBuiltinTableStyle } from './tableStyleOptions';
 import { withStyle } from './tableStyleSave';
 
 type Arm = Awaited<ReturnType<typeof openCommandEngine>>;
@@ -156,6 +157,107 @@ test('a_cleared_fill_hides_that_of_the_style_after_a_save', async () => {
   expect(saved.table.match(/<w:shd [^>]*>/g)).toEqual(['<w:shd w:val="clear" w:fill="auto"/>']);
   const fills = payload(await reopen(saved.bytes)).rows[0]!.cells.map((entry) => entry.tcPr?.backgroundColor ?? null);
   expect(fills).toEqual([null, '4472C4']);
+}, TIMEOUT);
+
+test('a_cleared_fill_of_an_opened_table_stays_cleared_after_a_save', async () => {
+  const arm = await open(PLAIN, BANDS, 'Bands');
+  expect(send(arm, 'setTableCellShading', { color: null }).status).toBe('applied');
+  const saved = await save(arm);
+  expect(saved.table.match(/<w:shd [^>]*>/g)).toEqual(['<w:shd w:val="clear" w:fill="auto"/>']);
+  const reopened = await reopen(saved.bytes);
+  expect(payload(reopened).rows[0]!.cells.map((entry) => entry.tcPr?.backgroundColor ?? null)).toEqual([null, '4472C4']);
+  expect(context(reopened)).not.toHaveProperty('cellBackgroundColor');
+}, TIMEOUT);
+
+test('a_cleared_fill_of_a_table_without_a_style_leaves_no_shading', async () => {
+  const arm = await open([cell('A', '<w:shd w:val="clear" w:fill="FF0000"/>') + cell('B'), cell('C') + cell('D')], BANDS);
+  expect(send(arm, 'setTableCellShading', { color: null }).status).toBe('applied');
+  expect((await save(arm)).table).not.toContain('w:shd');
+}, TIMEOUT);
+
+test('an_option_starts_from_the_look_of_the_style', async () => {
+  const stylesXml = BANDS.replace('<w:tblBorders>', '<w:tblLook w:val="0600"/><w:tblBorders>');
+  const properties = '<w:tblPr><w:tblStyle w:val="Bands"/></w:tblPr>';
+  const arm = await openCommandEngine([], { bodyXml: paragraph('Before') + table(PLAIN, properties) + paragraph('After'), stylesXml });
+  enter(arm, 'A');
+  const look = { firstRow: false, lastRow: false, firstColumn: false, lastColumn: false, noHBand: true, noVBand: true };
+  expect(context(arm).tableLook).toEqual(look);
+  expect(patch(arm, { look: { lastRow: true } }).status).toBe('applied');
+  expect(context(arm).tableLook).toEqual({ ...look, lastRow: true });
+  const saved = await save(arm);
+  expect(saved.table.match(/<w:tblLook [^>]*>/)![0]).toContain('w:val="0640"');
+  expect(context(await reopen(saved.bytes)).tableLook).toEqual({ ...look, lastRow: true });
+}, TIMEOUT);
+
+test('a_row_added_before_or_after_a_new_style_gets_no_fill_of_the_old_formatting', async () => {
+  const red = '<w:shd w:val="clear" w:fill="FF0000"/>';
+  for (const first of ['row', 'style']) {
+    const arm = await open([cell('A', red) + cell('B')], BANDS);
+    const steps = [() => send(arm, 'insertTableRow', { where: 'below' }), () => patch(arm, { styleId: 'Bands' })];
+    for (const step of first === 'row' ? steps : steps.reverse()) expect(step().status).toBe('applied');
+    const saved = await save(arm);
+    expect([first, saved.table.match(/<w:shd [^>]*>/g)]).toEqual([first, null]);
+    expect(payload(await reopen(saved.bytes)).rows.map((row) => row.cells[0]!.tcPr?.backgroundColor)).toEqual(['4472C4', 'D9E2F3']);
+  }
+}, TIMEOUT);
+
+test('a_built_in_style_leaves_another_table_that_names_it_undefined_as_it_was', async () => {
+  const named = (id: string) => `<w:tblPr><w:tblStyle w:val="${id}"/></w:tblPr>`;
+  const other = [cell('E') + cell('F')];
+  const arm = await openCommandEngine([], { bodyXml: paragraph('Before') + table(PLAIN) + paragraph('Between') +
+    table(other, named('GridTable4-Accent1')) + paragraph('After'), stylesXml: BANDS });
+  enter(arm, 'A');
+  const fills = (of: Arm, index: number) => (of.engine.tablePayload('body', index) as unknown as TablePayload).rows[0]!.cells
+    .map((entry) => entry.tcPr?.backgroundColor ?? null);
+  expect(patch(arm, { styleId: 'GridTable4-Accent1' }).status).toBe('applied');
+  expect(context(arm).tableStyleId).toBe('GridTable4-Accent1_1');
+  expect(isBuiltinTableStyle(context(arm).tableStyleId, 'GridTable4-Accent1')).toBe(true);
+  const saved = await save(arm);
+  expect(saved.styles.match(/w:styleId="GridTable4[^"]*"/g)).toEqual(['w:styleId="GridTable4-Accent1_1"']);
+  const document = new TextDecoder().decode(unzipContainer(saved.bytes)['word/document.xml']);
+  expect(document.match(/<w:tblStyle [^>]*>/g)).toEqual(['<w:tblStyle w:val="GridTable4-Accent1_1"/>', '<w:tblStyle w:val="GridTable4-Accent1"/>']);
+  const reopened = await reopen(saved.bytes);
+  expect([fills(reopened, 0), fills(reopened, 1)]).toEqual([['4472C4', '4472C4'], [null, null]]);
+
+  // The table that names the style gets it too, as the one the file now defines.
+  enter(reopened, 'E');
+  expect(patch(reopened, { styleId: 'GridTable4-Accent1' }).status).toBe('applied');
+  expect(context(reopened).tableStyleId).toBe('GridTable4-Accent1_1');
+}, TIMEOUT);
+
+test('a_file_without_a_styles_part_gets_one', async () => {
+  const plain = await open(PLAIN, BANDS);
+  const parts = unzipContainer(plain.bytes.slice());
+  delete parts['word/styles.xml'];
+  const edit = (path: string, pattern: RegExp) => {
+    parts[path] = new TextEncoder().encode(new TextDecoder().decode(parts[path]).replace(pattern, ''));
+  };
+  edit('[Content_Types].xml', /<Override PartName="\/word\/styles.xml"[^>]*>/);
+  edit('word/_rels/document.xml.rels', /<Relationship [^>]*Target="styles.xml"[^>]*>/);
+  const arm = await reopen(rezipContainer(parts));
+  const spacing = (of: Arm) => of.engine.paragraphs('body').map((entry) => JSON.stringify(entry)).join();
+  const before = spacing(arm);
+  expect(patch(arm, { styleId: 'GridTable4-Accent1' }).status).toBe('applied');
+  const saved = await save(arm);
+  expect(saved.styles).toContain('w:styleId="GridTable4-Accent1"');
+  const written = unzipContainer(saved.bytes);
+  const text = (path: string) => new TextDecoder().decode(written[path]);
+  expect(text('[Content_Types].xml').match(/PartName="\/word\/styles.xml"/g)).toHaveLength(1);
+  expect(text('word/_rels/document.xml.rels').match(/\/relationships\/styles" Target="styles.xml"/g)).toHaveLength(1);
+  const reopened = await reopen(saved.bytes);
+  expect(payload(reopened).rows[0]!.cells[0]!.tcPr).toMatchObject({ backgroundColor: '4472C4' });
+  expect(spacing(reopened)).toBe(before);
+}, TIMEOUT);
+
+test('a_style_works_through_a_save_with_any_prefix_in_the_styles_part', async () => {
+  const stylesXml = BANDS.replace(/(<\/?|\s)w:/g, '$1x:').replace('xmlns:w=', 'xmlns:x=');
+  const arm = await open(PLAIN, stylesXml);
+  for (const [styleId, fill] of [['Bands', '4472C4'], ['GridTable5Dark-Accent1', '4472C4']] as const) {
+    expect(patch(arm, { styleId }).status).toBe('applied');
+    const reopened = await reopen((await save(arm)).bytes);
+    expect(context(reopened).tableStyleId).toBe(styleId);
+    expect(payload(reopened).rows[0]!.cells[0]!.tcPr).toMatchObject({ backgroundColor: fill });
+  }
 }, TIMEOUT);
 
 test('a_definition_joins_a_styles_part_with_any_prefix', () => {

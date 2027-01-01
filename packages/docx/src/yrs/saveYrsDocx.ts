@@ -45,6 +45,7 @@ import {
 import {
   createdListReferences, plannedListDefinitions, RelationshipTargetError, resolvedRelationshipTarget, withCreatedListIds,
   writeListDefinitionParts,
+  writeStylesPart,
 } from './listDefinitionSave';
 import { missingTableStyles, withStyle } from './tableStyleSave';
 
@@ -925,11 +926,7 @@ async function writeSessionSaveInternal(
   const tableStyles = missingTableStyles(document, storyBlocks(output));
   if (tableStyles.length) {
     const parts = unzipContainer(bytes);
-    const source = parts['word/styles.xml'];
-    if (!source) throw new Error('Table styles require a styles part');
-    parts['word/styles.xml'] = new TextEncoder().encode(tableStyles.reduce(
-      (styles, [styleId, definition]) => withStyle(styles, styleId, definition), new TextDecoder().decode(source)
-    ));
+    writeStylesPart(parts, xml => tableStyles.reduce((styles, [styleId, definition]) => withStyle(styles, styleId, definition), xml));
     bytes = rezipContainer(parts);
   }
   engineProgress();

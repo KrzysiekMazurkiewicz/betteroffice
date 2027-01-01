@@ -1,6 +1,6 @@
 import type { BlockContent, Document } from '../types/document';
 import { escapeXml } from './listDefinitionSave';
-import { builtinTableStyles } from './tableStyleOptions';
+import { builtinTableStyles, isBuiltinTableStyle } from './tableStyleOptions';
 
 /** The styles tables were given in the editor; one the source already named keeps its cascade record. */
 function chosenTableStyles(node: unknown, chosen: Set<string>, seen: Set<object>): void {
@@ -28,11 +28,12 @@ export function missingTableStyles(document: Document, stories: BlockContent[][]
   for (const style of styles) chosen.delete(style.styleId);
   if (!chosen.size) return [];
   const base = styles.find((style) => style.type === 'table' && style.default && style.name === 'Normal Table')?.styleId;
-  return builtinTableStyles().filter(({ style }) => chosen.has(style.styleId)).map(({ style, xml }) => [
-    style.styleId,
-    base ? xml.replace(/<w:basedOn w:val="[^"]*"\/>/, () => `<w:basedOn w:val="${escapeXml(base)}"/>`).replace(CELL_MARGINS, '')
-      : xml.replace(/<w:basedOn w:val="[^"]*"\/>/, ''),
-  ]);
+  return builtinTableStyles().flatMap(({ style, xml }) => {
+    const definition = base ? xml.replace(/<w:basedOn w:val="[^"]*"\/>/, () => `<w:basedOn w:val="${escapeXml(base)}"/>`).replace(CELL_MARGINS, '')
+      : xml.replace(/<w:basedOn w:val="[^"]*"\/>/, '');
+    return [...chosen].filter((id) => isBuiltinTableStyle(id, style.styleId)).map((id): [string, string] =>
+      [id, definition.replace(`w:styleId="${style.styleId}"`, `w:styleId="${id}"`)]);
+  });
 }
 
 /** `styles.xml` with the `w:style` element `definition` added, unchanged when it already defines a style of that id. @internal */

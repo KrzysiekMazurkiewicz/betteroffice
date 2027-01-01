@@ -486,7 +486,7 @@ export function currentYrsTableContext(session: YrsSession): TableContextInfo | 
   return {
     isInTable: true,
     tableStyleId: typeof styleId === 'string' ? styleId : null,
-    tableLook: tableLookFlags((look ?? undefined) as TableLook | undefined),
+    ...(look ? { tableLook: tableLookFlags(look as TableLook) } : {}),
     table:
       typeof justification === 'string'
         ? { attrs: { justification } }

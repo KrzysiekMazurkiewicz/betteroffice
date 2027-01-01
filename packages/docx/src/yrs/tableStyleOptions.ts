@@ -6,6 +6,7 @@ import type { Theme } from '../types/drawingml';
 import type { TableBorders, TableCellFormatting, TextFormatting } from '../types/formatting';
 import type { Style, StyleDefinitions } from '../types/styles';
 import { resolveColorToHex } from '../utils/drawingmlColor';
+import { tableLookFlags } from './tableParagraphFormatting';
 
 export type DocxTableStyleRegionName = NonNullable<Style['tblStylePr']>[number]['type'];
 
@@ -39,6 +40,20 @@ let builtins: BuiltinTableStyle[] | undefined;
 
 export function builtinTableStyles(): BuiltinTableStyle[] {
   return (builtins ??= JSON.parse(builtinTableStylesWire()) as BuiltinTableStyle[]);
+}
+
+/**
+ * Whether the table style id `styleId` stands for Word's style `builtin`. Where a table of the file
+ * names that id without a definition, the engine gives the style the id with `_` and a number.
+ */
+export const isBuiltinTableStyle = (styleId: string | null | undefined, builtin: string): boolean =>
+  styleId === builtin || styleId?.replace(/_\d+$/, '') === builtin;
+
+/** Every style option of a table without a look of its own: that of its style, else of the default one. */
+export function inheritedTableLook(definitions: StyleDefinitions | undefined, styleId: string | null | undefined): ReturnType<typeof tableLookFlags> {
+  const tables = (definitions?.styles ?? []).filter((style) => style.type === 'table');
+  const style = tables.find((entry) => entry.styleId === styleId) ?? tables.find((entry) => entry.default);
+  return tableLookFlags(style?.tblPr?.look);
 }
 
 const SIDES = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'] as const;

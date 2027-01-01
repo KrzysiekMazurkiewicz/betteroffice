@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ComponentType, KeyboardEvent, ReactNode } from 'react';
 import { toast } from 'sonner';
-import type { DocxClipboardSlice } from '@betteroffice/docx/yrs';
+import { isBuiltinTableStyle, type DocxClipboardSlice } from '@betteroffice/docx/yrs';
 import type { TFunction, TranslationKey } from '@betteroffice/docx-i18n';
 import { toolbarValueToLayoutTarget } from '@betteroffice/docx/docx';
 import type { ColorValue, Theme } from '@betteroffice/docx/types/document';
@@ -671,8 +671,9 @@ function tableSubmenu(store: DocxCommandStore, t: TFunction, tools: OverflowTool
       item(sortAtCursor(value, 'descending'), t('table.sort.descending')),
       item({ type: 'openTableSort' }, t('table.sort.more')),
       ...(look && value?.tableStyles?.length ? [submenu('styles', t('table.styles.title'), [
-        ...value.tableStyles.map(({ styleId, name, regions }): OverflowMenuEntry => ({
-          ...item({ type: 'applyTableStyle', styleId }, tableStyleLabel(name, t), value.tableStyleId === styleId),
+        ...value.tableStyles.map(({ styleId, name, builtin, regions }): OverflowMenuEntry => ({
+          ...item({ type: 'applyTableStyle', styleId }, tableStyleLabel(name, t),
+            value.tableStyleId === styleId || (builtin && isBuiltinTableStyle(value.tableStyleId, styleId))),
           icon: <TableStylePreview regions={regions} look={look} />,
         } as OverflowMenuEntry)),
         { kind: 'separator', id: 'tableAction-separator-clearStyle' },
@@ -1299,7 +1300,12 @@ function CommandTableControls() {
         value={value?.fillColor ?? undefined}
       />
       <TableMoreDropdown
-        onAction={onAction}
+        onAction={(action) =>
+          // The chosen item goes away with the menu, and the keyboard would go with it.
+          void runTableAction(store, t, action).then((result) => {
+            if (!result.ok || result.status !== 'opened') restoreEditorFocus(store);
+          })
+        }
         disabled={disabled}
         tableContext={{
           isInTable: state.enabled,

@@ -30,6 +30,8 @@ export type ResidentEngineSession = Pick<YrsSession, 'clientId' | 'applyDelete' 
     styleNoWrap(at: YrsCellLoc): boolean;
     /** Whether a table formats its first row as a header, by its own look or else that of its style. */
     tableHasHeaderRow(table: YrsTableLoc): boolean;
+    /** Every style option of a table, by its own look or else that of its style. */
+    tableLook(table: YrsTableLoc): DocxTableLook;
     /** The rows of a table that a bookmark, comment, field or permission with an end in one of them covers beyond that row. */
     tableRowsSharingRanges(table: YrsTableLoc): number[];
     /** Puts the rows of a table in `order`, their current indexes in the new order. */

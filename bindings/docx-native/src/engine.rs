@@ -4054,6 +4054,14 @@ impl EditSession {
             .map_err(|error| map_error(env, error))
     }
 
+    #[napi(catch_unwind, js_name = "table_look")]
+    pub fn table_look(&self, env: Env, table_json: String) -> Result<String> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .table_look(&table_json)
+            .map_err(|error| map_error(env, error))
+    }
+
     #[napi(catch_unwind, js_name = "table_rows_sharing_ranges")]
     pub fn table_rows_sharing_ranges(&self, env: Env, table_json: String) -> Result<Uint32Array> {
         let _call = EngineCall::new(env);

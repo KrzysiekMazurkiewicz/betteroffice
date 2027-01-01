@@ -2607,6 +2607,18 @@ impl EditingDoc {
         ))
     }
 
+    /// Every style option of `locator`'s table, as its own look or else that of its style sets it.
+    pub fn table_look(&self, locator: &TableLocator) -> OpResult<Value> {
+        let tbl_pr = match self.table_payload(locator)?.remove("tblPr") {
+            Some(Any::Map(tbl_pr)) => tbl_pr,
+            _ => Arc::default(),
+        };
+        Ok(style::table_look(
+            &tbl_pr,
+            self.source_metadata().as_deref(),
+        ))
+    }
+
     /// The rows of `locator`'s table that a bookmark, comment, field or permission with an end in
     /// one of them covers beyond that row, and all rows when an end sits between two rows.
     /// Read from the source package, so ranges made since it was opened do not count.
@@ -3892,7 +3904,6 @@ impl EditingDoc {
         };
         let seeded_margins = !margins.is_empty() && seeds_table_margins(&data.rows);
         let mut changed = false;
-        let styled = style::paints_live(&data.tbl_pr);
         for anchor in selected {
             let inherited = style
                 .as_ref()
@@ -3908,11 +3919,10 @@ impl EditingDoc {
                     turn_off_no_wrap(&mut cell.tc_pr, inherited);
                 } else if key == "noWrap" && matches!(value, Any::Null | Any::Undefined) {
                     clear_no_wrap(&mut cell.tc_pr);
+                } else if key == "backgroundColor" && matches!(value, Any::Null | Any::Undefined) {
+                    style::clear_fill(&mut cell.tc_pr, &data.tbl_pr);
                 } else if matches!(value, Any::Null | Any::Undefined) {
                     cell.tc_pr.remove(key);
-                    if styled && key == "backgroundColor" {
-                        cell.tc_pr.insert(key.clone(), Any::from(style::NO_FILL));
-                    }
                 } else if key == "margins" && matches!(value, Any::Map(_)) {
                     merge_cell_sides(
                         cell,
@@ -4594,20 +4604,21 @@ impl EditingDoc {
         let mut data = read_table(&table, &txn)?;
         let before = data.tbl_pr.clone();
         let restyled = patch.contains_key("styleId") || patch.contains_key("look");
+        let source = self.source_metadata();
         if restyled {
-            style::release_style(&mut data, self.source_metadata().as_deref())?;
+            style::release_style(&mut data, source.as_deref())?;
         }
         if let Some(style_id) = patch.get("styleId") {
-            let source = self
-                .source_metadata()
+            let source = source
+                .as_deref()
                 .ok_or_else(|| invalid("the styles of the document are not loaded"))?;
-            style::change_style(&mut data, style_id, &source)?;
+            style::change_style(&mut data, style_id, source, (&txn, &table))?;
         }
         for (key, value) in patch {
             match (key.as_str(), value) {
                 ("styleId", _) => {}
                 ("look", _) => {
-                    let look = style::merged_look(data.tbl_pr.get(key), value);
+                    let look = style::merged_look(&data.tbl_pr, value, source.as_deref());
                     data.tbl_pr.insert(key.clone(), look);
                 }
                 ("indent" | "caption" | "description", Any::Null | Any::Undefined) => {

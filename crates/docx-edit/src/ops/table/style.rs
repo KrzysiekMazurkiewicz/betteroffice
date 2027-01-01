@@ -14,6 +14,10 @@ pub(crate) const LIVE_STYLE: &str = "_liveStyle";
 /// The `backgroundColor` of a cell that hides the fill of the table style and paints none.
 pub(crate) const NO_FILL: &str = "auto";
 
+/// `tblPr` key of a package table whose style was replaced: what its source cells drew over the old
+/// one is gone, also for the cells copied from them.
+const RESTYLED: &str = "_restyled";
+
 const ORIGINAL: &str = "_originalFormatting";
 const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
 /// The named flags of `w:tblLook` with their bits in its legacy hex value.
@@ -68,29 +72,64 @@ pub(super) fn valid_look(value: &Any) -> bool {
     })
 }
 
-/// `current`, a table's look, with the flags of `patch` set.
-pub(super) fn merged_look(current: Option<&Any>, patch: &Any) -> Any {
-    let current = map(current);
-    let named = LOOK_FLAGS
-        .iter()
-        .any(|(key, _)| matches!(current.and_then(|look| look.get(*key)), Some(Any::Bool(_))));
-    let bits = match current.map(|look| look.get("value")) {
+/// The look a table has: its own, else that of its style.
+fn effective_look(tbl_pr: &Properties, source: Option<&SourceMetadata>) -> Option<Any> {
+    if let Some(own) = tbl_pr.get("look").filter(|look| map(Some(look)).is_some()) {
+        return Some(own.clone());
+    }
+    let source = source?;
+    let style = style_id(tbl_pr).filter(|_| !names_missing_style(tbl_pr, source));
+    any_from_value(source.table_style_look(style)?).ok()
+}
+
+/// The bits of `look` and whether each of [`LOOK_FLAGS`] is on in it.
+fn look_flags(look: Option<&Any>) -> (u32, [bool; LOOK_FLAGS.len()]) {
+    let look = map(look);
+    let flag = |key: &str| match look.and_then(|look| look.get(key)) {
+        Some(Any::Bool(flag)) => Some(*flag),
+        _ => None,
+    };
+    let named = LOOK_FLAGS.iter().any(|(key, _)| flag(key).is_some());
+    let bits = match look.map(|look| look.get("value")) {
         None => DEFAULT_LOOK,
         Some(Some(Any::String(value))) => u32::from_str_radix(value.trim(), 16).unwrap_or(0),
         Some(_) => 0,
     };
-    let mut value = bits & !LOOK_FLAGS.iter().fold(0, |mask, (_, bit)| mask | bit);
-    let mut look = HashMap::new();
-    for (key, bit) in LOOK_FLAGS {
-        let flag = |look: Option<&Properties>| match look.and_then(|look| look.get(key)) {
-            Some(Any::Bool(flag)) => Some(*flag),
-            _ => None,
-        };
-        let on = flag(map(Some(patch))).unwrap_or(if named {
-            flag(current) == Some(true)
+    let flags = LOOK_FLAGS.map(|(key, bit)| {
+        if named {
+            flag(key) == Some(true)
         } else {
             bits & bit != 0
-        });
+        }
+    });
+    (bits, flags)
+}
+
+/// Every style option of a table by name, as its own look or else that of its style sets it.
+pub(super) fn table_look(tbl_pr: &Properties, source: Option<&SourceMetadata>) -> Value {
+    let (_, flags) = look_flags(effective_look(tbl_pr, source).as_ref());
+    LOOK_FLAGS
+        .iter()
+        .zip(flags)
+        .map(|((key, _), on)| ((*key).to_owned(), Value::Bool(on)))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+/// The look of a table with the flags of `patch` set.
+pub(super) fn merged_look(
+    tbl_pr: &Properties,
+    patch: &Any,
+    source: Option<&SourceMetadata>,
+) -> Any {
+    let (bits, flags) = look_flags(effective_look(tbl_pr, source).as_ref());
+    let mut value = bits & !LOOK_FLAGS.iter().fold(0, |mask, (_, bit)| mask | bit);
+    let mut look = HashMap::new();
+    for ((key, bit), current) in LOOK_FLAGS.into_iter().zip(flags) {
+        let on = match map(Some(patch)).and_then(|patch| patch.get(key)) {
+            Some(Any::Bool(on)) => *on,
+            _ => current,
+        };
         if on {
             value |= bit;
         }
@@ -106,6 +145,52 @@ pub(crate) fn names_missing_style(tbl_pr: &Properties, source: &SourceMetadata) 
     map(tbl_pr.get(ORIGINAL))
         .and_then(style_id)
         .is_some_and(|id| !source.defines_table_style(id))
+}
+
+/// Clears the fill of a cell, and hides the one its table style gives it: a cell that sets no fill
+/// shows that of the style.
+pub(super) fn clear_fill(tc_pr: &mut Properties, tbl_pr: &Properties) {
+    let text = |key: &str| matches!(tc_pr.get(key), Some(Any::String(_)));
+    let own = map(tc_pr.get(ORIGINAL)).is_some_and(|own| own.contains_key("shading"));
+    let seeded = text("_originalResolvedFill") && !own;
+    let hides =
+        paints_live(tbl_pr) || seeded || (style_id(tbl_pr).is_some() && text("backgroundColor"));
+    if hides {
+        tc_pr.insert("backgroundColor".to_owned(), Any::from(NO_FILL));
+    } else {
+        tc_pr.remove("backgroundColor");
+    }
+}
+
+/// The styles that package tables but `table` name although the file does not define them.
+fn missing_styles<T: ReadTxn>(
+    txn: &T,
+    table: &MapRef,
+    source: &SourceMetadata,
+) -> BTreeSet<String> {
+    let Some(stories) = txn.get_map(crate::STORIES) else {
+        return BTreeSet::new();
+    };
+    crate::live_stories(&stories, txn)
+        .filter_map(|(_, story)| match story {
+            Out::YText(story) => Some(story),
+            _ => None,
+        })
+        .flat_map(|story| story.diff(txn, YChange::identity))
+        .filter_map(|diff| match diff.insert {
+            Out::YMap(map)
+                if map != *table && map_string(&map, txn, KIND_KEY).as_deref() == Some("table") =>
+            {
+                match map.get(txn, "tblPr") {
+                    Some(Out::Any(Any::Map(tbl_pr))) => Some(tbl_pr),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .filter(|tbl_pr| names_missing_style(tbl_pr, source))
+        .filter_map(|tbl_pr| style_id(map(tbl_pr.get(ORIGINAL))?).map(str::to_owned))
+        .collect()
 }
 
 /// The cell margins the style of a table sets, top, right, bottom and left in twips.
@@ -294,15 +379,18 @@ fn seeded_borders(
 
 /// Gives a table with a [released](release_style) style the style `style_id`, or none for a null.
 /// The borders and shading set over the old style go with it, as in Word; other formatting stays.
-pub(super) fn change_style(
+/// A built-in style takes an id that no other table names without a definition, or adding its
+/// definition to the file would change that table.
+pub(super) fn change_style<T: ReadTxn>(
     data: &mut TableData,
     style_id: &Any,
     source: &SourceMetadata,
+    (txn, table): (&T, &MapRef),
 ) -> OpResult<()> {
     let style = match style_id {
         Any::String(id) => Some(
             source
-                .table_style_id(id)
+                .table_style_id(id, || missing_styles(txn, table, source))
                 .ok_or_else(|| invalid(format!("there is no table style {id}")))?,
         ),
         _ => None,
@@ -323,6 +411,9 @@ pub(super) fn change_style(
     }
     if let Some(style) = style {
         data.tbl_pr.insert("styleId".to_owned(), Any::from(style));
+    }
+    if data.tbl_pr.contains_key(ORIGINAL) {
+        data.tbl_pr.insert(RESTYLED.to_owned(), Any::Bool(true));
     }
     keep_normal_margins(&mut data.tbl_pr, was_styled, source);
     Ok(())

@@ -11,7 +11,8 @@ export interface DocxToolbarMetadata {
         fontFamily: string;
         fontSizePt: number;
     };
-    tableStyles: DocxTableStyleOption[];
+    /** The styles the table menu offers; without it the menu has none. */
+    tableStyles?: DocxTableStyleOption[];
 }
 export declare function readResidentToolbarMetadata(hostJson: string): DocxToolbarMetadata;
 /** The metadata a source open reports, read from a parsed document: its font table and every font its values name. */

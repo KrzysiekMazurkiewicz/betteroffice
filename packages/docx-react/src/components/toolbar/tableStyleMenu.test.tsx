@@ -55,6 +55,25 @@ test('the table menu applies and clears a style and switches the options', async
   expect(toast).not.toHaveBeenCalled();
 });
 
+test('a built-in style under an id with a number is the chosen one', () => {
+  const tableStyles = [style('Order_1', 'Order table'), { ...style('GridTable4-Accent1', 'Grid Table 4 Accent 1'), builtin: true }];
+  for (const [tableStyleId, checked] of [['GridTable4-Accent1_1', ['false', 'true']], ['Order', ['false', 'false']]] as const) {
+    const menu = open({ ...TABLE, tableStyles, tableStyleId }).menu();
+    expect(menu.getAllByRole('menuitemradio').map((item) => item.getAttribute('aria-checked'))).toEqual([...checked]);
+    cleanup();
+  }
+});
+
+test('a choice made with the keyboard gives the keyboard back to the document', async () => {
+  for (const name of ['Order table', 'Clear style']) {
+    const { harness, choose } = open(TABLE);
+    await choose(name === 'Clear style' ? 'menuitem' : 'menuitemradio', name);
+    await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+    expect(harness.state.focused).toBe(1);
+    cleanup();
+  }
+});
+
 test('styles are off while suggesting, and a refused style says why', async () => {
   const suggesting = open(TABLE, 'suggesting').menu();
   const refused = 'commands.reasons.suggestingUnsupported';

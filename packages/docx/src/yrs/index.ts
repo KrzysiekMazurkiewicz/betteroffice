@@ -114,7 +114,7 @@ export type {
 export type { DocxTableStyleBorder, DocxTableStyleOption, DocxTableStyleRegion, DocxTableStyleRegionName } from './tableStyleOptions';
 /** @internal */
 export type { DocxTableLook } from './residentCommandProtocol';
-export { tableStyleOptions } from './tableStyleOptions';
+export { inheritedTableLook, isBuiltinTableStyle, tableStyleOptions } from './tableStyleOptions';
 /** @internal */
 export { tableLookFlags } from './tableParagraphFormatting';
 /** @internal */

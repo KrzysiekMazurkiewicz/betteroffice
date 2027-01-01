@@ -470,10 +470,24 @@ struct BodyInlineSlot {
 const RETAINED_PARAGRAPH_PROPERTIES: [&str; 3] = ["tabs", "borders", "shading"];
 
 fn builtin_name(style_id: &str) -> Option<&'static str> {
+    let style_id = builtin_id(style_id);
     builtin_table_styles()
         .iter()
         .find(|builtin| builtin.style.style_id == style_id)
         .and_then(|builtin| builtin.style.name.as_deref())
+}
+
+/// Word's id of the built-in style that `style_id` stands for: a document whose tables name that id
+/// without a definition takes the style under the id with `_` and a number after it.
+fn builtin_id(style_id: &str) -> &str {
+    match style_id.rsplit_once('_') {
+        Some((id, number))
+            if !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            id
+        }
+        _ => style_id,
+    }
 }
 
 /// Package context retained after lowering, for planning host edits and exporting in Rust.
@@ -1052,14 +1066,19 @@ impl SourceMetadata {
     /// model shape: `formatting`, `columnWidths` and `rows` with their `formatting` and `cells`.
     pub(crate) fn unseeded_table_style(
         &self,
-        table: Value,
+        mut table: Value,
         theme: Option<Value>,
     ) -> UnseededTableStyle<'_> {
         let columns = table_column_count(&table);
         let edge_columns = row_total_columns(&table);
         let style_id = string(field(field(Some(&table), "formatting"), "styleId"));
+        let (styles, known) = self.table_styles(style_id);
+        let known = (known != style_id).then(|| json!(known));
+        if let Some(known) = known {
+            table["formatting"]["styleId"] = known;
+        }
         UnseededTableStyle {
-            styles: self.table_styles(style_id),
+            styles,
             table,
             theme,
             columns,
@@ -1096,17 +1115,27 @@ impl SourceMetadata {
         style_id: Option<&str>,
         bidi: bool,
     ) -> [Option<f64>; 4] {
-        self.table_styles(style_id)
-            .table_cell_margins(style_id, bidi)
+        let (styles, style_id) = self.table_styles(style_id);
+        styles.table_cell_margins(style_id, bidi)
     }
 
-    /// The styles that resolve `style_id`: with Word's built-in table styles if only they define it.
-    /// Those take their cell margins from the document's Normal Table, else have those of Word's.
-    fn table_styles(&self, style_id: Option<&str>) -> &StyleResolver {
-        if !style_id.is_some_and(|id| self.builtin_table_style(id)) {
-            return &self.styles;
-        }
-        self.builtin_styles.get_or_init(|| {
+    /// The `w:tblLook` of the table style `style_id`, else of the default one.
+    pub(crate) fn table_style_look(&self, style_id: Option<&str>) -> Option<Value> {
+        let (styles, style_id) = self.table_styles(style_id);
+        let style = style_id
+            .and_then(|id| styles.style(id))
+            .or_else(|| styles.default_style("table"));
+        field(field(style, "tblPr"), "look").cloned()
+    }
+
+    /// The styles that resolve `style_id`, and its id there: with Word's built-in table styles if
+    /// only they define it. Those take their cell margins from the document's Normal Table, else
+    /// have those of Word's.
+    fn table_styles<'a>(&self, style_id: Option<&'a str>) -> (&StyleResolver, Option<&'a str>) {
+        let Some(id) = style_id.filter(|id| self.builtin_table_style(id)) else {
+            return (&self.styles, style_id);
+        };
+        let styles = self.builtin_styles.get_or_init(|| {
             let mut styles = self.styles.clone();
             let normal = styles
                 .default_table
@@ -1124,7 +1153,8 @@ impl SourceMetadata {
                 defined.entry(id).or_insert(style);
             }
             styles
-        })
+        });
+        (styles, Some(builtin_id(id)))
     }
 
     pub(crate) fn defines_table_style(&self, style_id: &str) -> bool {
@@ -1132,8 +1162,13 @@ impl SourceMetadata {
     }
 
     /// The id a table takes to use the style `style_id`: a table style of the document, or a
-    /// built-in one, which the document may define under another id.
-    pub(crate) fn table_style_id(&self, style_id: &str) -> Option<String> {
+    /// built-in one, which the document may define under another id. One it does not define takes
+    /// none of the ids in `missing`.
+    pub(crate) fn table_style_id(
+        &self,
+        style_id: &str,
+        missing: impl FnOnce() -> BTreeSet<String>,
+    ) -> Option<String> {
         if self.defines_table_style(style_id) {
             return Some(style_id.to_owned());
         }
@@ -1141,10 +1176,14 @@ impl SourceMetadata {
             return None;
         }
         let name = builtin_name(style_id)?;
-        Some(
-            self.table_style_called(name)
-                .unwrap_or_else(|| style_id.to_owned()),
-        )
+        if let Some(own) = self.table_style_called(name) {
+            return Some(own);
+        }
+        let missing = missing();
+        let id = builtin_id(style_id);
+        std::iter::once(id.to_owned())
+            .chain((1u32..).map(|number| format!("{id}_{number}")))
+            .find(|id| self.styles.style(id).is_none() && !missing.contains(id))
     }
 
     /// Whether the default table style is Word's Normal Table, on which Word bases the others.

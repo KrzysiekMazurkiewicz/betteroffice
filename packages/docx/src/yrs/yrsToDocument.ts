@@ -5271,6 +5271,8 @@ class SaveContext {
   private readonly openedPrefixes = new WeakMap<TablePayload, string>();
   /** The opened table of each payload with merged rows. */
   readonly openedTables = new WeakMap<TablePayload, Table>();
+  /** The cells of tables whose style was replaced. */
+  private readonly restyledCells = new Set<TableCellPayload>();
   private readonly sourceCells = new Map<string, YrsTableInheritance['rows'][number][number]>();
   private readonly cellParagraphs = new Map<string, ParagraphFormatting | undefined>();
   private readonly cellRuns = new Map<string, TextFormatting | undefined>();
@@ -5656,6 +5658,7 @@ class SaveContext {
       })),
     }).rows.flat();
     for (const [index, cell] of cells.entries()) {
+      if (payload.tblPr?._restyled) this.restyledCells.add(cell);
       if (typeof cell.story !== 'string') continue;
       this.memo.parents.set(cell.story, parent);
       const source = asString(cell.tcPr?._sourceCellStory) ?? cell.story;
@@ -5710,6 +5713,8 @@ class SaveContext {
         const formatting = { ...original, ...stored };
         delete formatting.gridSpan;
         delete formatting.vMerge;
+        // A new table style took the shading of the source cell away.
+        if (this.restyledCells.has(payload)) delete formatting.shading;
         attrs._originalFormatting = formatting as TableCellSaveAttrs['_originalFormatting'];
       }
       // Opening a file stores a no-wrap in every cell, so a cell without one was cleared since.

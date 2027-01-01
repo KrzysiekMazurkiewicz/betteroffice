@@ -11,7 +11,8 @@ export interface DocxToolbarMetadata {
   fontFamilies: string[];
   /** The font of a paragraph that names no style. */
   defaultText?: { fontFamily: string; fontSizePt: number };
-  tableStyles: DocxTableStyleOption[];
+  /** The styles the table menu offers; without it the menu has none. */
+  tableStyles?: DocxTableStyleOption[];
 }
 
 function defaultText(styles: StyleDefinitions | undefined, theme: Theme | undefined): DocxToolbarMetadata['defaultText'] {

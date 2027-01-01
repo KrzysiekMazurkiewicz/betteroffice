@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react';
+import { isBuiltinTableStyle } from '@betteroffice/docx/yrs';
 import type { DocxTableAction, DocxTableValue } from '../../commands/types';
 import { TABLE_STYLE_OPTIONS, tableStyleLabel } from '../../commands/tableStyles';
 import { useTranslation } from '../../i18n';
@@ -51,10 +52,10 @@ export function TableStyleGallery({ table, onAction, actionState }: TableStyleGa
             aria-label={t('table.styles.title')}
             style={{ display: 'grid', gridTemplateColumns: 'repeat(3, max-content)', gap: 4, padding: '4px 14px', maxHeight: 176, overflowY: 'auto' }}
           >
-            {tableStyles.map(({ styleId, name, regions }) => {
+            {tableStyles.map(({ styleId, name, builtin, regions }) => {
               const { description, style, ...button } = control({ type: 'applyTableStyle', styleId });
               const label = tableStyleLabel(name, t);
-              const checked = tableStyleId === styleId;
+              const checked = tableStyleId === styleId || (builtin && isBuiltinTableStyle(tableStyleId, styleId));
               return (
                 <button
                   key={styleId}

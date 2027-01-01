@@ -252,6 +252,27 @@ fn a_built_in_style_the_document_defines_under_another_id_is_the_documents_own()
 }
 
 #[test]
+fn a_style_gives_its_look_to_a_table_without_one() {
+    let style = |look: &str| {
+        format!(
+            r#"<w:style w:type="table" w:styleId="Plain"><w:name w:val="Plain"/><w:tblPr>{look}</w:tblPr></w:style>"#
+        )
+    };
+    let locator = TableLocator::new("body", 0);
+    for look in [r#"w:val="0600""#, r#"w:noHBand="1" w:noVBand="1""#] {
+        let style = style(&format!("<w:tblLook {look}/>"));
+        let doc = open_package(&package_defining(&style, "Plain", None, false));
+        let options = |last_row: bool| {
+            json!({ "firstRow": false, "lastRow": last_row, "firstColumn": false,
+                "lastColumn": false, "noHBand": true, "noVBand": true })
+        };
+        assert_eq!(doc.table_look(&locator).unwrap(), options(false), "{look}");
+        patch(&doc, "look", json!({ "lastRow": true }));
+        assert_eq!(doc.table_look(&locator).unwrap(), options(true), "{look}");
+    }
+}
+
+#[test]
 fn a_style_the_document_does_not_define_stays_without_effect_when_an_option_changes() {
     let doc = open_package(&package("TableGrid", Some(0x04a0), true));
     patch(&doc, "look", json!({ "firstRow": false }));
@@ -284,6 +305,20 @@ fn a_cell_without_fill_shows_no_fill_of_the_style() {
         [background(1), background(2)],
         [Value::Null, json!("#1F4E79")]
     );
+}
+
+#[test]
+fn a_cell_of_an_opened_table_hides_the_fill_of_its_style() {
+    let doc = open(Some(0x04a0));
+    let background = |column: usize| shown(&doc)["rows"][0]["cells"][column]["background"].clone();
+    for column in [0, 1] {
+        let cell = TableRange::cell(CellLoc::new("body", 0, 0, column));
+        doc.set_cell_shading(&ctx(), &cell, None).unwrap();
+    }
+    let hidden = [Value::Null, Value::Null, json!("#1F4E79")];
+    assert_eq!([background(0), background(1), background(3)], hidden);
+    patch(&doc, "look", json!({ "lastRow": true }));
+    assert_eq!([background(0), background(1), background(3)], hidden);
 }
 
 #[test]

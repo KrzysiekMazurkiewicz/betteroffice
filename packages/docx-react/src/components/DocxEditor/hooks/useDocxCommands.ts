@@ -564,7 +564,11 @@ export function useDocxCommandBinding(inputs: DocxCommandInputs, showTableGridli
             if (tableStyleCache.current?.key !== pkg?.styles) {
               tableStyleCache.current = { key: pkg?.styles, options: tableStyleOptions(pkg?.styles, pkg?.theme) };
             }
-            return { ...read.tableContext, tableStyles: tableStyleCache.current?.options };
+            return {
+              ...read.tableContext,
+              tableLook: read.tableContext.tableLook ?? inheritedTableLook(pkg?.styles, read.tableContext.tableStyleId),
+              tableStyles: tableStyleCache.current?.options,
+            };
           }
           const story = session?.selection()?.head.story;
           return status === 'ready' && story && CELL_STORY.test(story)

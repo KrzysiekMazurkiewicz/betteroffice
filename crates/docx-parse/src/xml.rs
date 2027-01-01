@@ -1958,7 +1958,7 @@ fn namespace_declaration<'a>(
     }
 }
 
-fn is_wordprocessing(namespace: Option<&str>) -> bool {
+pub(crate) fn is_wordprocessing(namespace: Option<&str>) -> bool {
     namespace.is_some_and(|namespace| {
         namespace == namespaces::W || strict_namespace(namespaces::W) == Some(namespace)
     })
