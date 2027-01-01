@@ -17,6 +17,7 @@ import {
   crossingFallback,
   crossStoryComments,
   holdsCommentMark,
+  marksIn,
   noteWrittenWhole,
   type CommentMarkKind,
   type CrossingComment,
@@ -3595,7 +3596,7 @@ function tableFromPayload(context: SaveContext, payload: TablePayload): Table {
     const opened = projectedBlocks.get(origin.source)?.openedTable ?? origin.source;
     context.openedTables.set(payload, opened);
     const covered = opened === origin.source ? origin : matchSourceCells(context, cellStories, prefixHint, opened);
-    if (covered) restoreCoveredCells(rows, cellStories, covered, untouched, crossed);
+    if (covered) restoreCoveredCells(rows, cellStories, covered, untouched, crossed, (content) => context.hiddenContent(content));
   }
   normalizeVMergeRuns(rows);
   const grid = Array.isArray(payload.grid)
@@ -3834,6 +3835,20 @@ function isSourceRow(rows: readonly TableRow[], rowIndex: number, source: Table,
     : sameCount && isWhole(source.rows[sourceRow]!);
 }
 
+/** A copy of `value` without the marks of the comments `ids`, and without the runs that held nothing else. */
+function withoutCommentMarks<T>(value: T, ids: ReadonlySet<number>): T {
+  if (Array.isArray(value)) {
+    return value.flatMap((item: { type?: unknown; id?: unknown; content?: unknown[] } | null) => {
+      const isMark = item?.type === 'commentRangeStart' || item?.type === 'commentRangeEnd' || item?.type === 'commentReference';
+      if (isMark && ids.has(item.id as number)) return [];
+      const kept = withoutCommentMarks(item, ids);
+      return item?.type === 'run' && item.content?.length && !kept!.content!.length ? [] : [kept];
+    }) as T;
+  }
+  if (!value || Object.getPrototypeOf(value) !== Object.prototype) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutCommentMarks(item, ids)])) as T;
+}
+
 /**
  * Gives each continuation of a vertical merge the settings and the content, which it hides, of the source, with what changed
  * on the merged cell since. A row added since, and a cell the same one did not cover there, keep the copy of the merged cell.
@@ -3845,7 +3860,8 @@ function restoreCoveredCells(
   cellStories: ReadonlyArray<ReadonlyArray<TableCellSource>>,
   origin: SourceCells,
   untouched: ReadonlySet<string>,
-  crossed: ReadonlySet<string>
+  crossed: ReadonlySet<string>,
+  hidden: (content: BlockContent[]) => BlockContent[]
 ): void {
   const { source, located, cells } = origin;
   const columns = rows.map(gridStarts);
@@ -3892,7 +3908,7 @@ function restoreCoveredCells(
       rows[rowIndex]!.cells[cellIndex] = {
         ...own,
         leadingBookmarks: merged.leadingBookmarks,
-        content: own.content,
+        content: hidden(own.content),
         ...changedKeys(trackedChanges(before), trackedChanges(merged)),
         formatting: {
           ...own.formatting,
@@ -5524,6 +5540,34 @@ class SaveContext {
       this.whole.set(id, whole);
     }
     return whole;
+  }
+
+  /** `content`, which a merged cell hides, without the marks of comments that were put elsewhere since. */
+  hiddenContent(content: BlockContent[]): BlockContent[] {
+    const kinds = new Map<number, Set<CommentMarkKind>>();
+    for (const [kind, id] of marksIn(content)) kinds.set(id, (kinds.get(id) ?? new Set<CommentMarkKind>()).add(kind));
+    const moved = new Set([...kinds].flatMap(([id, held]) => {
+      const ranges = [...this.comments].flatMap(([story, found]) =>
+        found.flatMap((range) => range.id === id ? [{ story, start: range.start }] : []));
+      // A comment that only ends here is still the one of the file while it starts where it did there.
+      const endsHere = held.has('end') && !held.has('start') && ranges.length === 1 && this.startsAsOpened(id, ranges[0]!);
+      return ranges.length === 0 || endsHere ? [] : [id];
+    }));
+    return moved.size > 0 ? withoutCommentMarks(content, moved) : content;
+  }
+
+  /** Whether the live range `start` of a comment stands in the paragraph that held its start in the opened file. */
+  private startsAsOpened(id: number, { story, start }: { story: string; start: number }): boolean {
+    const opened = sessionMaterializedSource(this.session);
+    const paragraphs = opened ? collectBaseParagraphs(collectBaseStories(this.session, opened)) : this.baseParagraphs;
+    let end = 0;
+    for (const segment of this.segmentsOf(story)) {
+      if (segment.kind === 'pilcrow' && end >= start) {
+        return paragraphs.get(segment.paraId)?.content.some((item) => item.type === 'commentRangeStart' && item.id === id) ?? false;
+      }
+      end += segment.kind === 'text' ? segment.text.length : 1;
+    }
+    return false;
   }
 
   /** The comments this projection writes across stories, each with the root story it starts in. */
