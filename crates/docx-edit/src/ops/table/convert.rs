@@ -473,7 +473,7 @@ impl EditingDoc {
             return Err(refused("pending-revisions"));
         }
         if holds_raw_marks(&txn, &stories)
-            || self.source_holds_more(&stories)
+            || self.source_holds_more(inside)
             || (emptied.first()).is_some_and(|cell| field_spans_table(&txn, &parent, cell))
         {
             return Err(refused("unsupported-content"));
@@ -507,21 +507,18 @@ impl EditingDoc {
         receipt(locator.clone(), None, Vec::new(), deleted, new_para_ids)
     }
 
-    /// Whether the source of the cells `stories` holds content they do not: XML between their
+    /// Whether the source of the cells `of` holds content they do not: XML between their
     /// paragraphs, bookmarks between the cells, or anything in a cell that a vertical merge hides.
-    fn source_holds_more(&self, stories: &HashSet<&str>) -> bool {
+    fn source_holds_more(&self, of: impl Fn(&str) -> bool) -> bool {
         let raw = self.source_metadata().is_some_and(|source| {
             let blocks = &source.read().provenance.raw_blocks;
-            stories.iter().any(|story| blocks.contains_key(*story))
+            blocks.keys().any(|story| of(story))
         });
-        raw || self.source_table(
-            |id| stories.contains(id),
-            |table| {
-                let mut cells = table.rows.iter().flat_map(|row| &row.cells);
-                table.bookmarks
-                    || cells.any(|cell| cell.story.is_none() && (cell.content || cell.hides))
-            },
-        )
+        raw || self.source_table(of, |table| {
+            let mut cells = table.rows.iter().flat_map(|row| &row.cells);
+            table.bookmarks
+                || cells.any(|cell| cell.story.is_none() && (cell.content || cell.hides))
+        })
     }
 
     /// Whether `holds` for the source of a table that has one of the cell stories `of`.
@@ -873,6 +870,42 @@ mod tests {
         ] {
             refuses(&doc(&(table + &p("End"))), ";", "unsupported-content");
         }
+    }
+
+    #[test]
+    fn what_only_the_file_holds_of_a_nested_table_is_refused_also_when_it_stays_whole() {
+        let marks = [
+            r#"<w:bookmarkStart w:id="1" w:name="x"/>"#,
+            r#"<w:bookmarkEnd w:id="1"/>"#,
+        ];
+        let merged = |hidden: &str| {
+            tbl(&[
+                tc(r#"<w:vMerge w:val="restart"/>"#, &p("a")) + &tc("", &p("b")),
+                tc("<w:vMerge/>", hidden) + &tc("", &p("c")),
+            ])
+        };
+        let within = |table: &str| tbl(&[tc("", &p("o")) + &tc("", &(table.to_owned() + &p("z")))]);
+        let bookmark = format!("<w:p>{}</w:p>", marks.concat());
+        let row = tc("", &p("a")) + &tc("", &p("b"));
+        for nested in [
+            merged(&p("hidden")),
+            merged(&bookmark),
+            within(&merged(&p("hidden"))),
+            tbl(&[row.clone(), row.clone()]).replacen("<w:tr>", &(marks.concat() + "<w:tr>"), 1),
+            tbl(&[tc("", &(p("a") + &marks.concat() + &p("b")))]),
+        ] {
+            let body = within(&nested) + &p("End");
+            for nested in [false, true] {
+                let doc = doc(&body);
+                let before = text(&doc, "body");
+                let error = convert(&doc, "paragraph", nested).unwrap_err().to_string();
+                assert!(error.ends_with("unsupported-content"), "{error}: {body}");
+                assert_eq!(text(&doc, "body"), before);
+            }
+        }
+        let kept = doc(&(within(&merged("<w:p/>")) + &p("End")));
+        convert(&kept, "paragraph", false).unwrap();
+        assert_eq!(text(&kept, "body"), "o¶[a¶|b¶/c¶]z¶End¶");
     }
 
     #[test]
