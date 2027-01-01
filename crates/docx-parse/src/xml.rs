@@ -1,5 +1,6 @@
 //! Bounded, resolver-free OOXML event/tree core.
 
+use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
@@ -80,10 +81,46 @@ impl Default for ParseLimits {
     }
 }
 
+thread_local! {
+    static FIELDS_IN_CHANGES: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Sets whether packages this thread reads from now on keep the links and fields inside their
+/// tracked changes, and returns what was set before.
+///
+/// Off, they are left out, as earlier versions leave them out: a shared document can be open in
+/// both, and the one that saves takes what it does not find there for deleted. Only a document
+/// that nobody else can hold may turn it on, for its opening and for every later reading of its
+/// source; its state may not be handed on either, since the two save different files.
+#[doc(hidden)]
+pub fn read_fields_in_changes(enabled: bool) -> bool {
+    FIELDS_IN_CHANGES.replace(enabled)
+}
+
+/// What [`read_fields_in_changes`] set.
+#[doc(hidden)]
+pub fn reads_fields_in_changes() -> bool {
+    FIELDS_IN_CHANGES.get()
+}
+
+/// Runs `read` under [`read_fields_in_changes`] and sets it back after.
+#[doc(hidden)]
+pub fn with_fields_in_changes<R>(enabled: bool, read: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            read_fields_in_changes(self.0);
+        }
+    }
+    let _restore = Restore(read_fields_in_changes(enabled));
+    read()
+}
+
 /// One package-wide budget shared across every XML part.
 #[derive(Clone, Debug)]
 pub struct ParseBudget<'a> {
     limits: &'a ParseLimits,
+    fields_in_changes: bool,
     xml_bytes: usize,
     xml_events: usize,
     xml_text_bytes: usize,
@@ -113,6 +150,7 @@ impl<'a> ParseBudget<'a> {
     pub fn new(limits: &'a ParseLimits) -> Self {
         Self {
             limits,
+            fields_in_changes: reads_fields_in_changes(),
             xml_bytes: 0,
             xml_events: 0,
             xml_text_bytes: 0,
@@ -185,6 +223,11 @@ impl<'a> ParseBudget<'a> {
     /// [`XmlElement::paragraph_ordinal`].
     pub fn record_source_ordinals(&mut self) {
         self.source_ordinals = true;
+    }
+
+    /// Whether the fields inside tracked changes are read; see [`read_fields_in_changes`].
+    pub(crate) fn reads_fields_in_changes(&self) -> bool {
+        self.fields_in_changes
     }
 
     pub(crate) fn records_source_ordinals(&self) -> bool {
@@ -681,7 +724,29 @@ impl XmlElement {
         name: &str,
         scale: f64,
     ) -> Option<f64> {
-        parse_javascript_integer_prefix(self.attribute(namespace, name)?).map(|value| value * scale)
+        let value = self.attribute(namespace, name)?;
+        self.parse_measure(namespace, name, value)
+            .or_else(|| parse_javascript_integer_prefix(value))
+            .map(|value| value * scale)
+    }
+
+    /// A measure with its unit, as Strict files write it (`12.95pt`, `50%`), in the unit a bare
+    /// number has there: half points for font sizes, fiftieths of a percent for widths, else
+    /// twentieths of a point.
+    fn parse_measure(&self, namespace: Option<&str>, name: &str, value: &str) -> Option<f64> {
+        let value = value.trim();
+        if namespace != Some("w") || value.ends_with(|last: char| last.is_ascii_digit()) {
+            return None;
+        }
+        if let Some(percent) = value.strip_suffix('%') {
+            let percent = percent.parse::<f64>().ok().filter(|_| name == "w")?;
+            return percent.is_finite().then(|| (percent * 50.0).round());
+        }
+        let twips = parse_twips_measure(value, true)?;
+        Some(match self.local_name() {
+            "sz" | "szCs" | "kern" | "position" => (twips / 10.0).round(),
+            _ => twips,
+        })
     }
 
     pub fn parse_boolean(&self, namespace: &str) -> bool {
@@ -881,7 +946,18 @@ fn repaired(xml: &[u8]) -> std::borrow::Cow<'_, [u8]> {
 /// (tabs, line breaks and inner runs of spaces in text, attribute-value normalization) is left as
 /// written: kept bytes read in Word as they did before the save.
 pub fn reads_as_written(xml: &[u8]) -> bool {
-    matches!(repaired(xml), std::borrow::Cow::Borrowed(_)) && PlainXml::new(xml).accepts()
+    unusual_spots(xml).is_some_and(|spots| spots.is_empty())
+}
+
+/// The offsets of what alone makes [`reads_as_written`] refuse `xml` though its bytes can be kept
+/// where nothing is edited: a comment, processing instruction or CDATA section without `<`, an
+/// element of another namespace inside a `w` element (both its tags), an unprefixed attribute
+/// other than `id` on a WordprocessingML element, and an element or an unpreserved outer space in
+/// a text element. `None` when `xml` is refused for any other reason.
+pub(crate) fn unusual_spots(xml: &[u8]) -> Option<Vec<usize>> {
+    matches!(repaired(xml), std::borrow::Cow::Borrowed(_))
+        .then(|| PlainXml::new(xml).scan())
+        .flatten()
 }
 
 /// Prefix, transitional namespace and Strict namespace.
@@ -1007,9 +1083,11 @@ struct OpenElement<'a> {
     preserve: bool,
     /// For a text element, where its content starts.
     text: Option<usize>,
+    /// Whether its namespace is not one a `w` element holds, and its parent is one.
+    foreign: bool,
 }
 
-/// The scanner behind [`reads_as_written`].
+/// The scanner behind [`unusual_spots`].
 struct PlainXml<'a> {
     xml: &'a [u8],
     at: usize,
@@ -1018,6 +1096,7 @@ struct PlainXml<'a> {
     bindings: Vec<(&'a [u8], &'a [u8])>,
     attributes: Vec<PlainAttribute<'a>>,
     names: Vec<(&'a [u8], &'a [u8])>,
+    spots: Vec<usize>,
 }
 
 impl<'a> PlainXml<'a> {
@@ -1029,10 +1108,15 @@ impl<'a> PlainXml<'a> {
             bindings: Vec::new(),
             attributes: Vec::new(),
             names: Vec::new(),
+            spots: Vec::new(),
         }
     }
 
-    fn accepts(mut self) -> bool {
+    fn scan(mut self) -> Option<Vec<usize>> {
+        self.accepts().then_some(self.spots)
+    }
+
+    fn accepts(&mut self) -> bool {
         let xml = self.xml;
         if std::str::from_utf8(xml).is_err()
             || xml.iter().enumerate().any(|(index, &byte)| {
@@ -1079,6 +1163,8 @@ impl<'a> PlainXml<'a> {
                     self.at += 1;
                     let accepted = if self.eat(b"/") {
                         self.end_tag()
+                    } else if matches!(xml.get(self.at), Some(b'!' | b'?')) {
+                        self.aside()
                     } else {
                         if self.open.is_empty() {
                             roots += 1;
@@ -1118,7 +1204,41 @@ impl<'a> PlainXml<'a> {
         self.eat(b"?>")
     }
 
+    /// A comment, processing instruction or CDATA section that holds no `<`, so that no reader of
+    /// the part's tags can take its content for markup.
+    fn aside(&mut self) -> bool {
+        let start = self.at - 1;
+        let (comment, terminator): (bool, &[u8]) = if self.eat(b"!--") {
+            (true, b"-->")
+        } else if !self.open.is_empty() && self.eat(b"![CDATA[") {
+            (false, b"]]>")
+        } else if self.eat(b"?") {
+            let Some(target) = self.ncname() else {
+                return false;
+            };
+            if target.eq_ignore_ascii_case(b"xml")
+                || !(self.xml[self.at..].starts_with(b"?>") || self.space())
+            {
+                return false;
+            }
+            (false, b"?>")
+        } else {
+            return false;
+        };
+        let rest = &self.xml[self.at..];
+        let Some(length) = memchr::memmem::find(rest, terminator) else {
+            return false;
+        };
+        let content = &rest[..length];
+        self.at += length + terminator.len();
+        self.spots.push(start);
+        !content.contains(&b'<')
+            && !(comment
+                && (content.ends_with(b"-") || memchr::memmem::find(content, b"--").is_some()))
+    }
+
     fn start_tag(&mut self) -> bool {
+        let start = self.at - 1;
         let Some((name, prefix, local)) = self.qname() else {
             return false;
         };
@@ -1179,21 +1299,32 @@ impl<'a> PlainXml<'a> {
         if prefix == b"xmlns"
             || (!prefix.is_empty() && self.resolve(prefix).is_none())
             || !Self::name_reads_as_written(prefix, local, namespace, false)
-            || parent.is_some_and(|parent| {
-                parent.text.is_some()
-                    || (parent.namespace == namespaces::W.as_bytes()
-                        && !STANDARD_NAMESPACES
-                            .iter()
-                            .any(|standard| standard.transitional.as_bytes() == namespace))
-            })
-            || (STANDARD_NAMESPACES.iter().any(|standard| {
-                WORD_PREFIXES.contains(&standard.prefix.as_bytes())
-                    && standard.transitional.as_bytes() == namespace
-            }) && attributes
-                .iter()
-                .any(|&(key_prefix, key_local, _)| key_prefix.is_empty() && key_local != b"xmlns"))
         {
             return false;
+        }
+        let foreign = parent.is_some_and(|parent| {
+            parent.namespace == namespaces::W.as_bytes()
+                && !STANDARD_NAMESPACES
+                    .iter()
+                    .any(|standard| standard.transitional.as_bytes() == namespace)
+        });
+        let mut unusual = foreign || parent.is_some_and(|parent| parent.text.is_some());
+        if STANDARD_NAMESPACES.iter().any(|standard| {
+            WORD_PREFIXES.contains(&standard.prefix.as_bytes())
+                && standard.transitional.as_bytes() == namespace
+        }) {
+            for &(key_prefix, key_local, _) in &attributes {
+                if key_prefix.is_empty() && key_local != b"xmlns" {
+                    // Range and note IDs are compared by their prefixed name.
+                    if key_local == b"id" {
+                        return false;
+                    }
+                    unusual = true;
+                }
+            }
+        }
+        if unusual {
+            self.spots.push(start);
         }
         let mut names = std::mem::take(&mut self.names);
         names.clear();
@@ -1238,6 +1369,7 @@ impl<'a> PlainXml<'a> {
                 mark,
                 preserve,
                 text,
+                foreign,
             });
         }
         true
@@ -1253,11 +1385,14 @@ impl<'a> PlainXml<'a> {
             return false;
         };
         self.bindings.truncate(open.mark);
-        open.name == name
-            && self.eat(b">")
-            && open
+        if open.foreign
+            || open
                 .text
-                .is_none_or(|start| self.text_reads_as_written(start, close, open.preserve))
+                .is_some_and(|start| !self.text_reads_as_written(start, close, open.preserve))
+        {
+            self.spots.push(close);
+        }
+        open.name == name && self.eat(b">")
     }
 
     /// Whether the text content `xml[start..end]` starts and ends with something other than a
@@ -1519,6 +1654,7 @@ pub(crate) fn parse_xml_strict(
                     });
                 }
                 let mut element = decode_element(&reader, start, part, budget)?;
+                name_strict_shape(&mut element, &stack);
                 scope_name_matching(&mut element, &mut stack, &mut local_names);
                 let element = number(element, &stack);
                 stack.push(element);
@@ -1533,6 +1669,7 @@ pub(crate) fn parse_xml_strict(
                     });
                 }
                 let mut element = decode_element(&reader, start, part, budget)?;
+                name_strict_shape(&mut element, &stack);
                 scope_name_matching(&mut element, &mut stack, &mut local_names);
                 let mut element = number(element, &stack);
                 retain_bookmark_xml(&mut element, xml, offset, reader.buffer_position() as usize);
@@ -1647,6 +1784,29 @@ pub(crate) fn strict_namespace(namespace: &str) -> Option<&'static str> {
         .and_then(|standard| standard.strict)
 }
 
+/// Whether `xml` binds `prefix`, or the default namespace for an empty one, to a standard namespace.
+pub(crate) fn binds_standard_namespace(xml: &str, prefix: &str) -> bool {
+    let declaration = match prefix {
+        "" => "xmlns".to_owned(),
+        prefix => format!("xmlns:{prefix}"),
+    };
+    xml.match_indices(&declaration).any(|(at, _)| {
+        let value = xml[at + declaration.len()..].trim_start();
+        let Some(value) = value.strip_prefix('=').map(str::trim_start) else {
+            return false;
+        };
+        let Some(uri) = value
+            .get(1..)
+            .and_then(|rest| rest.split(['"', '\'']).next())
+        else {
+            return false;
+        };
+        STANDARD_NAMESPACES
+            .iter()
+            .any(|standard| uri == standard.transitional || standard.strict == Some(uri))
+    })
+}
+
 /// Whether `element` binds a standard prefix to a foreign namespace.
 fn rebinds_a_standard_prefix(element: &XmlElement) -> bool {
     element.attributes.iter().any(|(key, uri)| {
@@ -1664,6 +1824,37 @@ pub(crate) fn rebinds_standard_prefix(prefix: &str, uri: &str) -> bool {
     STANDARD_NAMESPACES.iter().any(|standard| {
         standard.prefix == prefix && uri != standard.transitional && standard.strict != Some(uri)
     })
+}
+
+/// Strict files name a shape and what is in it in the namespace of `wp` and its text in that of
+/// `wne`. Gives such an `element` of a drawing that is one shape the name it has in every other file.
+fn name_strict_shape(element: &mut XmlElement, ancestors: &[XmlElement]) {
+    let Some((prefix @ ("wp" | "wne"), local)) = element.name.split_once(':') else {
+        return;
+    };
+    let Some(parent) = ancestors.last().map(|parent| parent.name.as_str()) else {
+        return;
+    };
+    let name = match (parent, prefix, local) {
+        ("wps:txbx", "wne", "txbxContent") => "w:txbxContent".to_owned(),
+        ("a:graphicData", "wp", "wsp") => "wps:wsp".to_owned(),
+        (parent, "wp", local) if namespace_prefix(parent) == Some("wps") => format!("wps:{local}"),
+        _ => return,
+    };
+    let address = |prefix: &str| {
+        let declaration = format!("xmlns:{prefix}");
+        std::iter::once(&*element)
+            .chain(ancestors.iter().rev())
+            .find_map(|scope| scope.attributes.get(&declaration))
+            .map(String::as_str)
+    };
+    // The text is that of a Strict shape only where `wp` is Strict too.
+    let strict = address("wp") == strict_namespace(namespaces::WP)
+        && (prefix == "wp"
+            || address(prefix) == Some("http://schemas.microsoft.com/office/word/2006/wordml"));
+    if strict {
+        element.name = name;
+    }
 }
 
 fn scope_name_matching(element: &mut XmlElement, open: &mut [XmlElement], local_names: &mut bool) {
@@ -1685,6 +1876,19 @@ fn match_local_names(roots: &mut [XmlElement]) {
             _ => None,
         }));
     }
+}
+
+/// Whether a markup compatibility attribute holds a list of prefixes or prefixed names.
+pub(crate) fn lists_prefixes(local: &str) -> bool {
+    matches!(
+        local,
+        "Ignorable"
+            | "MustUnderstand"
+            | "Requires"
+            | "ProcessContent"
+            | "PreserveElements"
+            | "PreserveAttributes"
+    )
 }
 
 pub(crate) fn canonical_namespace(prefix: &str) -> Option<&'static str> {
@@ -1777,15 +1981,7 @@ fn retain_replayed_namespace_aliases(
     while let Some(node) = pending.pop() {
         used_prefixes.insert(node.namespace_prefix().unwrap_or("").to_owned());
         for (name, value) in &node.attributes {
-            if matches!(
-                local_name(name),
-                "Ignorable"
-                    | "MustUnderstand"
-                    | "Requires"
-                    | "ProcessContent"
-                    | "PreserveElements"
-                    | "PreserveAttributes"
-            ) {
+            if lists_prefixes(local_name(name)) {
                 for token in value.split_whitespace() {
                     used_prefixes.insert(
                         token
@@ -2210,12 +2406,19 @@ pub(crate) fn escape_stray_ampersands(xml: &[u8]) -> std::borrow::Cow<'_, [u8]> 
     let mut output: Option<Vec<u8>> = None;
     let mut start = 0;
     let mut semicolon = 0;
+    let mut aside = 0..0;
     for index in memchr::memchr_iter(b'&', xml) {
         if semicolon <= index {
             semicolon =
                 memchr::memchr(b';', &xml[index..]).map_or(xml.len(), |offset| index + offset);
         }
         if semicolon < xml.len() && is_entity_body(&xml[index + 1..semicolon]) {
+            continue;
+        }
+        while aside.end <= index && aside.start < xml.len() {
+            aside = next_aside(xml, aside.end);
+        }
+        if aside.contains(&index) {
             continue;
         }
         let output = output.get_or_insert_with(|| Vec::with_capacity(xml.len()));
@@ -2229,6 +2432,27 @@ pub(crate) fn escape_stray_ampersands(xml: &[u8]) -> std::borrow::Cow<'_, [u8]> 
     } else {
         std::borrow::Cow::Borrowed(xml)
     }
+}
+
+/// The first comment, processing instruction or CDATA section of `xml` from `from` on, or its end.
+/// A `&` in one stands for itself.
+fn next_aside(xml: &[u8], from: usize) -> std::ops::Range<usize> {
+    for offset in memchr::memchr_iter(b'<', &xml[from..]) {
+        let start = from + offset;
+        let rest = &xml[start..];
+        let terminator: &[u8] = if rest.starts_with(b"<!--") {
+            b"-->"
+        } else if rest.starts_with(b"<![CDATA[") {
+            b"]]>"
+        } else if rest.starts_with(b"<?") {
+            b"?>"
+        } else {
+            continue;
+        };
+        let end = memchr::memmem::find(rest, terminator);
+        return start..end.map_or(xml.len(), |end| start + end + terminator.len());
+    }
+    xml.len()..xml.len()
 }
 
 pub(crate) fn is_legal_xml_character(character: char) -> bool {
@@ -2479,6 +2703,43 @@ mod tests {
         );
         assert_eq!(root.parse_boolean_attribute(None, "invalid"), None);
         assert_eq!(root.parse_boolean_attribute(None, "missing"), None);
+    }
+
+    #[test]
+    fn a_measure_with_a_unit_reads_as_the_bare_number_of_other_files() {
+        for (with_unit, name, bare) in [
+            (r#"<w:spacing w:line="12.95pt"/>"#, "line", 259.0),
+            (r#"<w:spacing w:after="8pt"/>"#, "after", 160.0),
+            (r#"<w:spacing w:val="-1pt"/>"#, "val", -20.0),
+            (r#"<w:ind w:hanging="0.25in"/>"#, "hanging", 360.0),
+            (r#"<w:ind w:start="1.27cm"/>"#, "start", 720.0),
+            (r#"<w:tab w:pos="467.50pt"/>"#, "pos", 9350.0),
+            (r#"<w:tcW w:w="155.85pt"/>"#, "w", 3117.0),
+            (r#"<w:tblW w:w="50%"/>"#, "w", 2500.0),
+            (r#"<w:tblW w:w="33.3%"/>"#, "w", 1665.0),
+            (r#"<w:sz w:val="11pt"/>"#, "val", 22.0),
+            (r#"<w:szCs w:val="10.5pt"/>"#, "val", 21.0),
+            (r#"<w:position w:val="-3pt"/>"#, "val", -6.0),
+            (r#"<w:kern w:val="16pt"/>"#, "val", 32.0),
+            (r#"<w:w w:val="90%"/>"#, "val", 90.0),
+            (r#"<w:spacing w:line="259"/>"#, "line", 259.0),
+            (r#"<w:spacing w:line="259.7"/>"#, "line", 259.0),
+            (r#"<w:spacing w:line="24x"/>"#, "line", 24.0),
+            (r#"<w:spacing w:line="24 "/>"#, "line", 24.0),
+        ] {
+            let document = parse(with_unit).unwrap();
+            let read = document
+                .root()
+                .unwrap()
+                .parse_numeric_attribute(Some("w"), name, 1.0);
+            assert_eq!(read, Some(bare), "{with_unit}");
+        }
+        let plain = parse(r#"<a:ext cx="12pt"/>"#).unwrap();
+        let read = plain
+            .root()
+            .unwrap()
+            .parse_numeric_attribute(None, "cx", 1.0);
+        assert_eq!(read, Some(12.0));
     }
 
     #[test]
@@ -2740,8 +3001,15 @@ mod tests {
             ("unprefixed element in a w element", part("<w:p><r/></w:p>")),
             (
                 "unprefixed attribute on a WordprocessingML element",
+                part("<w:p val=\"1\"/>"),
+            ),
+            (
+                "unprefixed ID on a WordprocessingML element",
                 part("<w:bookmarkStart id=\"1\" w:name=\"b\"/>"),
             ),
+            ("markup in a comment", part("<!-- <w:p/> -->")),
+            ("double hyphen in a comment", part("<!-- a--b -->")),
+            ("unclosed comment", part("<!-- a")),
             (
                 "element in text",
                 part("<w:p><w:r><w:t>a<w:b/></w:t></w:r></w:p>"),
@@ -2790,6 +3058,21 @@ mod tests {
             ("reference after the root", format!("{}&amp;", part(""))),
         ] {
             assert!(!reads_as_written(xml.as_bytes()), "{case}");
+            let copied = [
+                "processing instruction",
+                "comment",
+                "CDATA section",
+                "element of another namespace in a w element",
+                "unprefixed element in a w element",
+                "unprefixed attribute on a WordprocessingML element",
+                "element in text",
+                "leading space without preserve",
+                "leading referenced space without preserve",
+                "trailing referenced space without preserve",
+                "preserve overridden by default",
+            ];
+            let kept = unusual_spots(xml.as_bytes()).is_some();
+            assert_eq!(kept, copied.contains(&case), "{case}");
         }
         let mut latin1 = part("<w:p w:val=\"#\"/>").into_bytes();
         let at = latin1.iter().position(|&byte| byte == b'#').unwrap();
@@ -2865,6 +3148,65 @@ mod tests {
         assert_eq!(root.child("w", "shadow").unwrap().name, "w:shadow");
         assert_eq!(root.child("w14", "shadow").unwrap().name, "w14:shadow");
         assert_eq!(root.children_named("w", "shadow").count(), 1);
+    }
+
+    #[test]
+    fn strict_shape_names_are_read_inside_a_drawing_only() {
+        let names = |wp: &str, graphic: &str| {
+            let doc = parse(&format!(
+                r#"<w:drawing xmlns:wp="{wp}" xmlns:wne="http://schemas.microsoft.com/office/word/2006/wordml"><wp:anchor><wp:extent/><a:graphic><a:graphicData>{graphic}</a:graphicData></a:graphic></wp:anchor><wne:txbxContent/></w:drawing>"#
+            ))
+            .unwrap();
+            let mut names = Vec::new();
+            let mut pending = vec![doc.root().unwrap()];
+            while let Some(element) = pending.pop() {
+                names.push(element.name.clone());
+                pending.extend(element.child_elements());
+            }
+            names.retain(|name| !name.starts_with("a:"));
+            names.sort_unstable();
+            names
+        };
+        let shape = "<wp:wsp><wp:spPr/><wp:txbx><wne:txbxContent><w:p/></wne:txbxContent></wp:txbx></wp:wsp>";
+        let outside = ["w:drawing", "wne:txbxContent", "wp:anchor", "wp:extent"];
+        let sorted = |inside: &[&str]| {
+            let mut all: Vec<_> = outside
+                .iter()
+                .chain(inside)
+                .map(|name| name.to_string())
+                .collect();
+            all.sort_unstable();
+            all
+        };
+        let strict = strict_namespace(namespaces::WP).unwrap();
+        assert_eq!(
+            names(strict, shape),
+            sorted(&["w:p", "w:txbxContent", "wps:spPr", "wps:txbx", "wps:wsp"])
+        );
+        let kept = ["w:p", "wne:txbxContent", "wp:spPr", "wp:txbx", "wp:wsp"];
+        assert_eq!(names(namespaces::WP, shape), sorted(&kept));
+        let mut group = kept.to_vec();
+        group.push("wp:wgp");
+        assert_eq!(
+            names(strict, &format!("<wp:wgp>{shape}</wp:wgp>")),
+            sorted(&group)
+        );
+        let fill = r#"<wps:wsp><wps:spPr><wp:solidFill xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/main"/></wps:spPr></wps:wsp>"#;
+        assert_eq!(
+            names(strict, fill),
+            sorted(&["wp:solidFill", "wps:spPr", "wps:wsp"])
+        );
+        let ordinary = "<wps:wsp><wps:txbx><wne:txbxContent/><w:txbxContent><w:p/></w:txbxContent></wps:txbx></wps:wsp>";
+        assert_eq!(
+            names(namespaces::WP, ordinary),
+            sorted(&[
+                "w:p",
+                "w:txbxContent",
+                "wne:txbxContent",
+                "wps:txbx",
+                "wps:wsp"
+            ])
+        );
     }
 
     #[test]
@@ -3007,6 +3349,27 @@ mod tests {
             assert!(matches!(repaired, std::borrow::Cow::Borrowed(_)));
             assert_eq!(repaired.as_ptr(), bytes.as_ptr());
         }
+    }
+
+    #[test]
+    fn ampersand_repair_leaves_comments_instructions_and_cdata() {
+        for (xml, expected) in [
+            ("<a><![CDATA[b & c]]></a>", None),
+            ("<a><!-- b & c --><?d e & f?></a>", None),
+            (
+                "<a>&<![CDATA[&]]>&<!-- <![CDATA[ & -->&</a>",
+                Some("<a>&amp;<![CDATA[&]]>&amp;<!-- <![CDATA[ & -->&amp;</a>"),
+            ),
+        ] {
+            let repaired = escape_stray_ampersands(xml.as_bytes());
+            assert_eq!(repaired.as_ref(), expected.unwrap_or(xml).as_bytes());
+            assert_eq!(
+                matches!(repaired, std::borrow::Cow::Borrowed(_)),
+                expected.is_none()
+            );
+        }
+        let doc = parse("<w:p><![CDATA[a & b &amp; c]]></w:p>").unwrap();
+        assert_eq!(doc.root().unwrap().text_content(), "a & b &amp; c");
     }
 
     #[test]

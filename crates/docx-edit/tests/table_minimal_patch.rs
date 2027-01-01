@@ -437,7 +437,7 @@ fn cell_format_preserves_row_ids_shading_and_borders() {
 }
 
 #[test]
-fn field_replace_with_a_cell_neighbour_edit_uses_the_base_story_fallback() {
+fn field_replace_with_an_unpreserved_instruction_patches_the_neighbour_cell() {
     let field = concat!(
         r#"<w:p w14:paraId="00000001"><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
         r#"<w:r><w:instrText> DATE </w:instrText></w:r>"#,
@@ -455,11 +455,15 @@ fn field_replace_with_a_cell_neighbour_edit_uses_the_base_story_fallback() {
         "content": [{"type": "run", "content": [{"type": "text", "text": "xyz"}]}]
     });
     model_text(model_cell(&mut model, 1), "uvw");
-    assert!(doc.paragraph_save_plan().spliced_parts.is_empty());
-    let (output, warnings) = save_with_base_fallback(&xml, &doc, model);
-    assert!(warnings.is_empty(), "{warnings:?}");
+    let legacy = &doc.paragraph_save_plan().spliced_parts[0].legacy_paragraphs;
+    assert_eq!(legacy.iter().map(|p| p.ordinal).collect::<Vec<_>>(), [0]);
+    let (output, warnings) = save(&xml, &doc, model);
+    assert_eq!(
+        warnings,
+        [r#"DOCX_MINIMAL_PATCH replace counts {"field":1}"#]
+    );
     assert!(output.contains(r#"<w:p w14:paraId="00000001"><w:r><w:t>xyz</w:t></w:r></w:p>"#));
-    assert!(output.contains(r#"<w:p w14:paraId="00000002"><w:r><w:t>uvw</w:t></w:r></w:p>"#));
+    assert!(output.contains(&paragraph(2, "uvw")), "{output}");
     assert!(!output.contains("fldChar"), "{output}");
     assert!(output.contains(r#"<w:tblCaption w:val="caption"/>"#));
 }
@@ -1827,4 +1831,41 @@ fn touched_parts_of_one_save_come_sorted_by_path() {
         "word/document.xml",
     ];
     assert_eq!(paths, expected, "{touched:?}");
+}
+
+#[test]
+fn row_edits_around_a_merge_over_whole_rows_are_row_splices() {
+    let row = |merge: &str, id| {
+        let text = if merge == "<w:vMerge/>" {
+            format!(r#"<w:p w14:paraId="{id:08X}"/>"#)
+        } else {
+            paragraph(id, "text")
+        };
+        format!("<w:tr><w:tc><w:tcPr>{merge}</w:tcPr>{text}</w:tc></w:tr>")
+    };
+    let rows = [
+        row(r#"<w:vMerge w:val="restart"/>"#, 1),
+        row("<w:vMerge/>", 2),
+        row("", 3),
+    ];
+    let xml = table_document(&rows.concat(), 1);
+    for (edit, inserted, removed) in [
+        ("above", json!([{"before": 0}]), json!([])),
+        ("below", json!([{"after": 0}]), json!([])),
+        ("delete merged", json!([]), json!([0])),
+        ("delete last", json!([]), json!([2])),
+    ] {
+        let (doc, _) = open(&xml);
+        let at = |row| CellLoc::new("body", 0, row, 0);
+        match edit {
+            "above" => doc.insert_row(&ctx(), &at(0), false),
+            "below" => doc.insert_row(&ctx(), &at(0), true),
+            "delete merged" => doc.delete_row(&ctx(), &TableRange::cell(at(0))),
+            _ => doc.delete_row(&ctx(), &TableRange::cell(at(2))),
+        }
+        .unwrap();
+        let entry = save_entry(&doc).unwrap_or_else(|| panic!("{edit}: no splice"));
+        assert_eq!(entry["inserted"], inserted, "{edit}");
+        assert_eq!(entry["removed"], removed, "{edit}");
+    }
 }

@@ -1,4 +1,5 @@
 import os
+from collections.abc import Sequence
 from typing import TypedDict, Any, Iterator, Literal, Mapping, final, overload
 
 class PngTarget(TypedDict):
@@ -232,6 +233,7 @@ class PdfWarning:
         "vertical_text_unsupported",
         "op_unsupported",
         "text_unmapped",
+        "alt_text_missing",
         "other",
     ]: ...
     @property
@@ -466,7 +468,9 @@ class SaveReport:
         part by part, or `None` when none was found. Comment parts, and parts that do not use the
         usual `w:` names, are not checked. When `whole_model_write` is true, text effects such as
         `w14:textFill`, tracked changes of paragraph and section properties, permission ranges,
-        alignment tabs, and what the edits themselves removed count too."""
+        alignment tabs, and what the edits themselves removed count too.
+        A part that holds fewer foreign elements, XML comments or processing instructions than its
+        source is listed too, the last two as `#comment` and `#processing-instruction`."""
     @property
     def whole_model_write(self) -> bool:
         """The save had no session plan and wrote the document's stories from the model: what the
@@ -549,10 +553,11 @@ class Document:
     def export_pdf(
         self,
         *,
-        pages: list[int] | None = ...,
+        pages: Sequence[int] | None = ...,
         title: str | None = ...,
         author: str | None = ...,
         max_bytes: int | None = ...,
+        tagged: bool = ...,
     ) -> PdfExport: ...
     def render_display_list_png(self, display_list: DisplayList, page: int = ...) -> Png: ...
     def save(

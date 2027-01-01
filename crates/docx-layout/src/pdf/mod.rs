@@ -1,8 +1,10 @@
 mod adapter;
 mod budget;
 mod geometry;
+mod navigation;
 mod pictures;
 mod shapes;
+mod tags;
 mod text;
 
 #[cfg(test)]
@@ -30,6 +32,8 @@ pub use budget::{
     MAX_PAGE_IMAGE_BYTES, MAX_PAGE_IMAGE_PIXELS, MAX_PAGE_PIXELS, MAX_PAGE_SCRATCH_BYTES_PER_PIXEL,
     MAX_PAGE_SVG_WORK, MAX_WRITER_MEMORY, MIN_PAGE_SCRATCH_BYTES, PATH_SEGMENT_BYTES,
 };
+#[doc(hidden)]
+pub use navigation::Navigation;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PdfAdapterError {
@@ -91,12 +95,14 @@ pub enum PdfWarningKind {
     OpUnsupported,
     /// Text of a run could not be mapped.
     TextUnmapped,
+    /// A picture has no alternative text; reported once for each picture.
+    AltTextMissing,
     /// Another recoverable issue was reported.
     Other,
 }
 
 #[doc(hidden)]
-pub const PDF_WARNING_KIND_NAMES: [&str; 14] = [
+pub const PDF_WARNING_KIND_NAMES: [&str; 15] = [
     "text_shadow_dropped",
     "effect_dropped",
     "picture_rasterized",
@@ -110,6 +116,7 @@ pub const PDF_WARNING_KIND_NAMES: [&str; 14] = [
     "vertical_text_unsupported",
     "op_unsupported",
     "text_unmapped",
+    "alt_text_missing",
     "other",
 ];
 
@@ -129,6 +136,7 @@ pub fn pdf_warning_kind_name(kind: &PdfWarningKind) -> &'static str {
         PdfWarningKind::VerticalTextUnsupported => "vertical_text_unsupported",
         PdfWarningKind::OpUnsupported => "op_unsupported",
         PdfWarningKind::TextUnmapped => "text_unmapped",
+        PdfWarningKind::AltTextMissing => "alt_text_missing",
         PdfWarningKind::Other => "other",
     }
 }
@@ -193,6 +201,12 @@ impl<'a> PdfPainter<'a> {
         }
     }
 
+    /// Leaves the structure of the document out.
+    pub fn untagged(mut self) -> Self {
+        self.resources.tree = None;
+        self
+    }
+
     pub fn paint_page(
         &mut self,
         page: &DisplayPage,
@@ -210,12 +224,23 @@ impl<'a> PdfPainter<'a> {
                 return Err(error);
             }
         };
+        self.resources.navigation.painted(index);
         self.resources.document.pages.push(painted);
         Ok(())
     }
 
+    #[doc(hidden)]
+    pub fn set_navigation(&mut self, navigation: Navigation) {
+        self.resources.navigation = navigation;
+    }
+
     pub fn finish(self) -> (ooxml_pdf::Document, Vec<PdfWarning>) {
-        (self.resources.document, self.resources.warnings)
+        let mut resources = self.resources;
+        let links = resources
+            .navigation
+            .finish(&mut resources.document, &mut resources.warnings);
+        resources.document.structure = resources.tree.map(|tree| tree.finish(&links));
+        (resources.document, resources.warnings)
     }
 
     #[doc(hidden)]

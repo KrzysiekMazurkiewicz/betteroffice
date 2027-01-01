@@ -191,6 +191,7 @@ struct PdfRequest {
     title: Option<String>,
     author: Option<String>,
     max_bytes: Option<u64>,
+    tagged: bool,
 }
 
 fn pdf_request(options_json: &str) -> std::result::Result<PdfRequest, String> {
@@ -202,10 +203,10 @@ fn pdf_request(options_json: &str) -> std::result::Result<PdfRequest, String> {
         .ok_or_else(|| invalid("options must be an object"))?;
     if !object
         .keys()
-        .all(|key| ["pages", "title", "author", "maxBytes"].contains(&key.as_str()))
+        .all(|key| ["pages", "title", "author", "maxBytes", "tagged"].contains(&key.as_str()))
     {
         return Err(invalid(
-            "options may only hold pages, title, author and maxBytes",
+            "options may only hold pages, title, author, maxBytes and tagged",
         ));
     }
     let pages = match object.get("pages") {
@@ -242,11 +243,18 @@ fn pdf_request(options_json: &str) -> std::result::Result<PdfRequest, String> {
                 .ok_or_else(|| invalid("maxBytes must be a non-negative integer"))?,
         ),
     };
+    let tagged = match object.get("tagged") {
+        None => true,
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| invalid("tagged must be a boolean"))?,
+    };
     Ok(PdfRequest {
         pages,
         title: text("title")?,
         author: text("author")?,
         max_bytes,
+        tagged,
     })
 }
 
@@ -706,6 +714,12 @@ fn map_error(env: Env, error: EngineError) -> Error {
                 exception.set_named_property("code", "cell-has-no-story")?;
                 env.throw(exception)
             }
+            EngineErrorKind::LockedContent => {
+                let mut exception = env.create_error(Error::from_reason(error.message.clone()))?;
+                exception.set_named_property("name", "LockedContentError")?;
+                exception.set_named_property("code", "locked-target")?;
+                env.throw(exception)
+            }
         }
     })();
     match result {
@@ -1068,6 +1082,7 @@ impl EditSession {
                 }
             }
         }
+        let navigation = document.pdf_navigation(&list, &selected);
         let chains: docx_layout::text_placement::FontChains = chains
             .into_iter()
             .map(|(key, ids)| {
@@ -1135,9 +1150,14 @@ impl EditSession {
         }
         let mut raster = docx_raster::PdfPictureRaster::new();
         let raster_ref: &mut dyn docx_layout::pdf::PictureRaster = &mut raster;
+        let language = document.pdf_language();
         let painted = document.with_measure_fonts_ref(|fonts| {
             let mut painter =
-                docx_layout::pdf::PdfPainter::new(None, Some(&images), Some(raster_ref));
+                docx_layout::pdf::PdfPainter::new(language, Some(&images), Some(raster_ref));
+            painter.set_navigation(navigation);
+            if !request.tagged {
+                painter = painter.untagged();
+            }
             for &index in &selected {
                 painter.paint_page(&list.pages[index as usize], index, fonts, &chains)?;
             }
@@ -1169,6 +1189,13 @@ impl EditSession {
                 (warning.page, kind, name)
             })
             .collect();
+        // the writer has no word on these, of which there may be one for each picture
+        let missing_text = docx_layout::pdf::pdf_warning_kind_name(
+            &docx_layout::pdf::PdfWarningKind::AltTextMissing,
+        );
+        let missing: Vec<_> = entries
+            .extract_if(.., |(_, kind, _)| *kind == missing_text)
+            .collect();
         for warning in output.warnings {
             let (kind, name) =
                 pdf_warning_kind(&docx_layout::pdf::PdfWarningKind::from_writer(warning.kind));
@@ -1181,6 +1208,7 @@ impl EditSession {
                 entries.push(entry);
             }
         }
+        entries.extend(missing);
         let reports: Vec<PdfWarningReport> =
             entries.into_iter().map(pdf_warning_entry_report).collect();
         Ok(PdfExportReport {
@@ -2295,10 +2323,16 @@ impl EditSession {
     }
 
     #[napi(catch_unwind, js_name = "delete_table")]
-    pub fn delete_table(&self, env: Env, table_json: String) -> Result<String> {
+    pub fn delete_table(
+        &self,
+        env: Env,
+        table_json: String,
+        author_name: Option<String>,
+        author_date: Option<String>,
+    ) -> Result<String> {
         let _call = EngineCall::new(env);
         self.document(env)?
-            .delete_table(&table_json)
+            .delete_table(&table_json, author_name, author_date)
             .map_err(|error| map_error(env, error))
     }
 
@@ -2465,6 +2499,21 @@ impl EditSession {
         Ok(())
     }
 
+    #[napi(catch_unwind, js_name = "equal_row_heights")]
+    pub fn equal_row_heights(
+        &self,
+        env: Env,
+        table_json: String,
+        first_row: u32,
+        last_row: u32,
+    ) -> Result<Either<String, Undefined>> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .equal_row_heights(&table_json, first_row, last_row)
+            .map(optional_result)
+            .map_err(|error| map_error(env, error))
+    }
+
     #[napi(catch_unwind, js_name = "export_markdown_json")]
     pub fn export_markdown_json(
         &self,
@@ -2558,6 +2607,32 @@ impl EditSession {
             .map_err(|error| map_error(env, error))
     }
 
+    #[napi(catch_unwind, js_name = "fit_table_columns")]
+    pub fn fit_table_columns(
+        &self,
+        env: Env,
+        table_json: String,
+        widths: Float64Array,
+    ) -> Result<String> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .fit_table_columns(&table_json, &widths)
+            .map_err(|error| map_error(env, error))
+    }
+
+    #[napi(catch_unwind, js_name = "fitted_column_widths")]
+    pub fn fitted_column_widths(
+        &self,
+        env: Env,
+        table_json: String,
+    ) -> Result<Either<Float64Array, Undefined>> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .fitted_column_widths(&table_json)
+            .map(|widths| optional_result(widths.map(Float64Array::new)))
+            .map_err(|error| map_error(env, error))
+    }
+
     #[napi(catch_unwind, js_name = "format_range")]
     pub fn format_range(
         &self,
@@ -2626,6 +2701,28 @@ impl EditSession {
     pub fn has_story(&self, env: Env, story: String) -> Result<bool> {
         let _call = EngineCall::new(env);
         Ok(self.document(env)?.has_story(&story))
+    }
+
+    #[napi(catch_unwind, js_name = "content_locked")]
+    pub fn content_locked(&self, env: Env, story: String) -> Result<bool> {
+        let _call = EngineCall::new(env);
+        Ok(self.document(env)?.content_locked(&story))
+    }
+
+    #[napi(catch_unwind, js_name = "open_parts")]
+    pub fn open_parts(
+        &self,
+        env: Env,
+        story: String,
+        start_para: String,
+        start_offset: u32,
+        end_para: String,
+        end_offset: u32,
+    ) -> Result<String> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .open_parts_json(&story, (&start_para, start_offset), (&end_para, end_offset))
+            .map_err(|error| map_error(env, error))
     }
 
     #[napi(catch_unwind, js_name = "header_footer_aliases_json")]
@@ -2737,6 +2834,35 @@ impl EditSession {
         let _call = EngineCall::new(env);
         self.document(env)?
             .insert_section_break(&story, &para_id, offset, &break_type)
+            .map_err(|error| map_error(env, error))
+    }
+
+    #[napi(catch_unwind, js_name = "insert_shape")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_shape(
+        &self,
+        env: Env,
+        story: String,
+        start_para: String,
+        start_offset: u32,
+        end_para: String,
+        end_offset: u32,
+        shape_json: String,
+        author_name: Option<String>,
+        author_date: Option<String>,
+    ) -> Result<String> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .insert_shape(
+                &story,
+                &start_para,
+                start_offset,
+                &end_para,
+                end_offset,
+                &shape_json,
+                author_name,
+                author_date,
+            )
             .map_err(|error| map_error(env, error))
     }
 
@@ -3531,11 +3657,45 @@ impl EditSession {
             .map_err(|error| map_error(env, error))
     }
 
+    #[napi(catch_unwind, js_name = "style_no_wrap")]
+    pub fn style_no_wrap(&self, env: Env, at_json: String) -> Result<bool> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .style_no_wrap(&at_json)
+            .map_err(|error| map_error(env, error))
+    }
+
     #[napi(catch_unwind, js_name = "set_column_width")]
     pub fn set_column_width(&self, env: Env, at_json: String, width_twips: f64) -> Result<String> {
         let _call = EngineCall::new(env);
         self.document(env)?
             .set_column_width(&at_json, width_twips)
+            .map_err(|error| map_error(env, error))
+    }
+
+    #[napi(catch_unwind, js_name = "set_column_widths")]
+    pub fn set_column_widths(
+        &self,
+        env: Env,
+        table_json: String,
+        widths_json: String,
+    ) -> Result<String> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .set_column_widths(&table_json, &widths_json)
+            .map_err(|error| map_error(env, error))
+    }
+
+    #[napi(catch_unwind, js_name = "set_row_formats")]
+    pub fn set_row_formats(
+        &self,
+        env: Env,
+        table_json: String,
+        formats_json: String,
+    ) -> Result<String> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .set_row_formats(&table_json, &formats_json)
             .map_err(|error| map_error(env, error))
     }
 
@@ -3762,6 +3922,51 @@ impl EditSession {
             .map_err(|error| map_error(env, error))
     }
 
+    #[napi(catch_unwind, js_name = "set_shape")]
+    pub fn set_shape(&self, env: Env, shape_id: String, change_json: String) -> Result<()> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .set_shape(&shape_id, &change_json)
+            .map_err(|error| map_error(env, error))
+    }
+
+    #[napi(catch_unwind, js_name = "set_shape_at")]
+    pub fn set_shape_at(
+        &self,
+        env: Env,
+        story: String,
+        para_id: String,
+        offset: u32,
+        change_json: String,
+    ) -> Result<()> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .set_shape_at(&story, &para_id, offset, &change_json)
+            .map_err(|error| map_error(env, error))
+    }
+
+    #[napi(catch_unwind, js_name = "shape_properties")]
+    pub fn shape_properties(&self, env: Env, shape_id: String) -> Result<String> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .shape_properties(&shape_id)
+            .map_err(|error| map_error(env, error))
+    }
+
+    #[napi(catch_unwind, js_name = "shape_properties_at")]
+    pub fn shape_properties_at(
+        &self,
+        env: Env,
+        story: String,
+        para_id: String,
+        offset: u32,
+    ) -> Result<String> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .shape_properties_at(&story, &para_id, offset)
+            .map_err(|error| map_error(env, error))
+    }
+
     #[napi(catch_unwind, js_name = "set_media_tokens")]
     pub fn set_media_tokens(&self, env: Env, enabled: bool) -> Result<()> {
         let _call = EngineCall::new(env);
@@ -3863,6 +4068,44 @@ impl EditSession {
             .map_err(|error| map_error(env, error))
     }
 
+    #[napi(catch_unwind, js_name = "set_table_header_rows")]
+    pub fn set_table_header_rows(
+        &self,
+        env: Env,
+        table_json: String,
+        count: f64,
+    ) -> Result<String> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .set_table_header_rows(&table_json, count)
+            .map_err(|error| map_error(env, error))
+    }
+
+    #[napi(catch_unwind, js_name = "table_has_header_row")]
+    pub fn table_has_header_row(&self, env: Env, table_json: String) -> Result<bool> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .table_has_header_row(&table_json)
+            .map_err(|error| map_error(env, error))
+    }
+
+    #[napi(catch_unwind, js_name = "table_rows_sharing_ranges")]
+    pub fn table_rows_sharing_ranges(&self, env: Env, table_json: String) -> Result<Uint32Array> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .table_rows_sharing_ranges(&table_json)
+            .map(Uint32Array::new)
+            .map_err(|error| map_error(env, error))
+    }
+
+    #[napi(catch_unwind, js_name = "reorder_rows")]
+    pub fn reorder_rows(&self, env: Env, table_json: String, order: Uint32Array) -> Result<String> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .reorder_rows(&table_json, &order)
+            .map_err(|error| map_error(env, error))
+    }
+
     #[napi(catch_unwind, js_name = "set_table_width")]
     pub fn set_table_width(
         &self,
@@ -3896,6 +4139,19 @@ impl EditSession {
         let _call = EngineCall::new(env);
         self.document(env)?
             .settle_revisions_json(&request)
+            .map_err(|error| map_error(env, error))
+    }
+
+    #[napi(catch_unwind, js_name = "shown_column_widths")]
+    pub fn shown_column_widths(
+        &self,
+        env: Env,
+        table_json: String,
+    ) -> Result<Either<String, Undefined>> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .shown_column_widths(&table_json)
+            .map(optional_result)
             .map_err(|error| map_error(env, error))
     }
 
@@ -4072,6 +4328,20 @@ impl EditSession {
         Ok(self.document_unclocked(env)?.work_counts())
     }
 
+    #[napi(catch_unwind, js_name = "style_cant_split")]
+    pub fn style_cant_split(
+        &self,
+        env: Env,
+        table_json: String,
+        first_row: u32,
+        last_row: u32,
+    ) -> Result<String> {
+        let _call = EngineCall::new(env);
+        self.document(env)?
+            .style_cant_split(&table_json, first_row, last_row)
+            .map_err(|error| map_error(env, error))
+    }
+
     #[napi(catch_unwind, js_name = "table_payload")]
     pub fn table_payload(
         &self,
@@ -4125,6 +4395,12 @@ impl EditSession {
     pub fn undo_capture_mode(&self, env: Env) -> Result<String> {
         let _call = EngineCall::new(env);
         Ok(self.document(env)?.undo_capture_mode())
+    }
+
+    #[napi(catch_unwind, js_name = "undo_steps")]
+    pub fn undo_steps(&self, env: Env) -> Result<u32> {
+        let _call = EngineCall::new(env);
+        Ok(self.document(env)?.undo_steps())
     }
 
     #[napi(catch_unwind, js_name = "undo")]
