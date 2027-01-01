@@ -358,6 +358,7 @@ export type DocxCommandDisabledCode =
   | 'table-required'
   | 'multiple-cells-required'
   | 'cannot-split-cell'
+  | 'table-style-shared'
   | 'last-row'
   | 'last-column'
   | 'revision-required'

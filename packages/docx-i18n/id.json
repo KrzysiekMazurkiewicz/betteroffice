@@ -956,7 +956,8 @@
       "unsupportedPolicy": "Perintah ini memerlukan tindakan pengguna di antarmuka plugin itu sendiri.",
       "pluginUnavailable": "Plugin tidak lagi aktif.",
       "aborted": "Tindakan plugin dibatalkan sebelum perintah dijalankan.",
-      "unknownTableStyle": "Dokumen ini tidak memiliki gaya tabel tersebut."
+      "unknownTableStyle": "Dokumen ini tidak memiliki gaya tabel tersebut.",
+      "tableStyleShared": "Gaya tabel tidak dapat diubah selama orang lain dapat mengedit dokumen."
     }
   },
   "plugins": {

@@ -79,7 +79,7 @@ export interface WorkerCommentDraft { binding: PeerlessEditSessionBinding; selec
 export type WorkerCommentAction = { kind: 'add'; draft: WorkerCommentDraft; text: string } | { kind: 'reply'; id: number; text: string } |
   { kind: 'changeReply'; id: number; text: string } | { kind: 'resolve' | 'reopen' | 'delete'; id: number };
 
-interface Options extends Pick<DocxEditorProps, 'i18n' | 'theme' | 'mode' | 'readOnly' | 'allowHostProposals' | 'onDocumentChange' | 'onSelectionChange' | 'onCommentsChange' | 'onCommentAdd' | 'onCommentResolve' | 'onCommentDelete' | 'onCommentReply' | 'onError' | 'onSave' | 'showFileOpen' | 'showHelpMenu' | 'author' | 'onModeChange' | 'fontFamilies' | 'onFontsLoaded' | 'onFirstPagePainted' | 'onReady' | 'onMemoryPressure' | 'memoryBudget'> {
+interface Options extends Pick<DocxEditorProps, 'i18n' | 'collaboration' | 'theme' | 'mode' | 'readOnly' | 'allowHostProposals' | 'onDocumentChange' | 'onSelectionChange' | 'onCommentsChange' | 'onCommentAdd' | 'onCommentResolve' | 'onCommentDelete' | 'onCommentReply' | 'onError' | 'onSave' | 'showFileOpen' | 'showHelpMenu' | 'author' | 'onModeChange' | 'fontFamilies' | 'onFontsLoaded' | 'onFirstPagePainted' | 'onReady' | 'onMemoryPressure' | 'memoryBudget'> {
   measurementFontProvider?: DocxEditorProps['measurementFontProvider'];
   reviewTimeoutMs?: number;
   openTimeoutMs?: number;
@@ -277,6 +277,7 @@ export function createPeerlessShellController(initial: Options) {
         fontSize: view?.editState?.effectiveFormatting?.fontSizePt ?? (caret ? defaultText?.fontSizePt : null) ?? null } : null,
       table: view?.editState?.tableContext ? { isInTable: true, ...view.editState.tableContext,
         ...(metadata?.binding === binding ? { tableStyles: metadata.value.tableStyles } : {}),
+        ...(options.collaboration ? { sharedTableStyle: true } : {}),
         table: { attrs: { justification: view.editState.tableContext.justification } } } : null,
       image: options.image !== undefined ? options.image : options.imagePropertiesAvailable ? { wrap: null } : null, ...revisionEnvironment(view),
       styles: workerStyleOptions(metadata && metadata.binding === binding && metadata.version === view?.version ? metadata.value.styles : [], translate), fonts: [

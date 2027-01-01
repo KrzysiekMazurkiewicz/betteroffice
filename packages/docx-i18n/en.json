@@ -956,7 +956,8 @@
       "unsupportedPolicy": "This command needs a user gesture in the plugin's own UI.",
       "pluginUnavailable": "The plugin is no longer active.",
       "aborted": "The plugin action was cancelled before the command ran.",
-      "unknownTableStyle": "This document has no such table style."
+      "unknownTableStyle": "This document has no such table style.",
+      "tableStyleShared": "Table styles can't be changed while others can edit the document."
     }
   },
   "plugins": {

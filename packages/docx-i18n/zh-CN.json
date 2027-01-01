@@ -956,7 +956,8 @@
       "unsupportedPolicy": "此命令需要用户在该插件自己的界面中进行操作。",
       "pluginUnavailable": "插件已不再处于活动状态。",
       "aborted": "插件操作在命令运行前已取消。",
-      "unknownTableStyle": "此文档中没有该表格样式。"
+      "unknownTableStyle": "此文档中没有该表格样式。",
+      "tableStyleShared": "其他人可以编辑文档时，无法更改表格样式。"
     }
   },
   "plugins": {

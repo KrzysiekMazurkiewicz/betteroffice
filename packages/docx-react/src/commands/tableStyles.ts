@@ -45,6 +45,7 @@ export function changesTableStyle(action: DocxTableAction): boolean {
 const REASONS: Readonly<Record<string, TranslationKey>> = {
   'unknown-table-style': 'commands.reasons.unknownTableStyle',
   'unsupported-suggesting': 'commands.reasons.suggestingUnsupported',
+  'unsupported-collaboration': 'commands.reasons.tableStyleShared',
   'invalid-cell-target': 'commands.reasons.unsupportedSelection',
   'invalid-selection': 'commands.reasons.unsupportedSelection',
   'read-only': 'commands.reasons.readOnly',

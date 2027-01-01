@@ -3821,10 +3821,6 @@ function withDiagonalsOf(current: CellBorders, own: CellBorders): CellBorders {
   return Object.keys(borders).length > 0 ? borders : undefined;
 }
 
-/** Whether a cell holds nothing but empty paragraphs without a tracked change. */
-const isBlank = ({ content }: TableCell): boolean => content.every((block) => block.type === 'paragraph' &&
-  block.content.length === 0 && !block.propertyChanges?.length && !block.pPrIns && !block.pPrDel);
-
 /**
  * Whether a row without a cell of its own from the source is row `sourceRow` there, and was covered whole there too: by
  * its `w14:paraId`, else, since such a row cannot go alone, where the merge has as many rows as there. A row that is only
@@ -3839,7 +3835,7 @@ function isSourceRow(rows: readonly TableRow[], rowIndex: number, source: Table,
 }
 
 /**
- * Gives each continuation of a vertical merge the settings and empty paragraphs it had in the source, with what changed
+ * Gives each continuation of a vertical merge the settings and the content, which it hides, of the source, with what changed
  * on the merged cell since. A row added since, and a cell the same one did not cover there, keep the copy of the merged cell.
  * The borders of the source count only while the table has the cells and the merged cell the borders it was opened with.
  * Where only its diagonals changed (`crossed`), each cell keeps its own sides and takes those diagonals.
@@ -3896,7 +3892,7 @@ function restoreCoveredCells(
       rows[rowIndex]!.cells[cellIndex] = {
         ...own,
         leadingBookmarks: merged.leadingBookmarks,
-        content: isBlank(own) ? own.content : [],
+        content: own.content,
         ...changedKeys(trackedChanges(before), trackedChanges(merged)),
         formatting: {
           ...own.formatting,

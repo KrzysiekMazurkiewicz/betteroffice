@@ -956,7 +956,8 @@
       "unsupportedPolicy": "Este comando requiere una acción del usuario en la interfaz del propio complemento.",
       "pluginUnavailable": "El complemento ya no está activo.",
       "aborted": "La acción del complemento se canceló antes de que se ejecutara el comando.",
-      "unknownTableStyle": "Este documento no tiene ese estilo de tabla."
+      "unknownTableStyle": "Este documento no tiene ese estilo de tabla.",
+      "tableStyleShared": "No se pueden cambiar los estilos de tabla mientras otras personas puedan editar el documento."
     }
   },
   "plugins": {

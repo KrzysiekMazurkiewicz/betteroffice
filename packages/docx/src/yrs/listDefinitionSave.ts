@@ -246,7 +246,7 @@ const TAG = /<(\/?)([\w.-]+(?::[\w.-]+)?)((?:\s+[\w.:-]+\s*=\s*(?:"[^"]*"|'[^']*
 const DECLARATION = /\sxmlns(?::([\w.-]+))?\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 
 /** The root element of `masked` and its children, each with the namespace bindings in scope at it. */
-function rootAndChildren(masked: string): { root: ElementSpan; children: ElementSpan[] } | undefined {
+export function rootAndChildren(masked: string): { root: ElementSpan; children: ElementSpan[] } | undefined {
   const stack: ElementSpan[] = [];
   const children: ElementSpan[] = [];
   let root: ElementSpan | undefined;
@@ -286,7 +286,7 @@ function rootAndChildren(masked: string): { root: ElementSpan; children: Element
 }
 
 /** The value, in either quoting, of attribute `name` of the start tag `start`. */
-const attributeOf = (start: string, name: string) => {
+export const attributeOf = (start: string, name: string) => {
   const match = new RegExp(`\\s(?:[\\w.-]+:)?${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(start);
   const value = match?.[1] ?? match?.[2];
   return value === undefined ? undefined : unescapeXml(value);
@@ -609,8 +609,8 @@ export function savedListDefinitions(
   return planned.definitions;
 }
 
-/** `xml` with comments and CDATA sections blanked out, offsets kept. */
-const masked = (xml: string) => xml.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, match => ' '.repeat(match.length));
+/** `xml` with comments, processing instructions and CDATA sections blanked out, offsets kept. */
+export const masked = (xml: string) => xml.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>/g, match => ' '.repeat(match.length));
 
 /** The start tags of the `{any prefix}name` elements of `xml`, outside comments and CDATA. */
 const startTags = (xml: string, name: string) =>
@@ -707,8 +707,9 @@ export function writeListDefinitionParts(parts: Record<string, Uint8Array>, defi
 
 /** Writes `xml` as the styles part of the main document of the package `parts`, as the one it gets from `write`. */
 export function writeStylesPart(parts: Record<string, Uint8Array>, write: (xml: string) => string): void {
-  // The engine reads the styles from this place only.
-  const located = { ...documentPart(parts, 'styles'), path: 'word/styles.xml' };
+  // The engine reads the styles from this place only, in any case.
+  const path = Object.keys(parts).find((name) => name.toLowerCase() === 'word/styles.xml') ?? 'word/styles.xml';
+  const located = { ...documentPart(parts, 'styles'), path };
   // Without defaults of its own a part stands for those of Word, as a file without the part does.
   const source = decode(parts[located.path]) ?? `${XML_DECLARATION}<w:styles xmlns:w="${W}"></w:styles>`;
   writeDocumentPart(parts, located, write(source), STYLES_RELATIONSHIP, STYLES_CONTENT_TYPE);

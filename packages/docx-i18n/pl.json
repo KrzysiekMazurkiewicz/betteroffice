@@ -956,7 +956,8 @@
       "unsupportedPolicy": "To polecenie wymaga działania użytkownika we własnym interfejsie wtyczki.",
       "pluginUnavailable": "Wtyczka nie jest już aktywna.",
       "aborted": "Działanie wtyczki zostało anulowane przed wykonaniem polecenia.",
-      "unknownTableStyle": "Ten dokument nie ma takiego stylu tabeli."
+      "unknownTableStyle": "Ten dokument nie ma takiego stylu tabeli.",
+      "tableStyleShared": "Nie można zmienić stylu tabeli, gdy dokument mogą edytować inne osoby."
     }
   },
   "plugins": {

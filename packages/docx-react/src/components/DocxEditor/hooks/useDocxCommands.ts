@@ -102,6 +102,8 @@ export interface DocxCommandInputs {
   showFileOpen: boolean;
   showHelpMenu: boolean;
   partEditing: boolean;
+  /** Whether others edit the document too. */
+  shared?: boolean;
   fontFamilies: ReadonlyArray<string | FontOption> | undefined;
   documentFonts: readonly FontOption[];
   theme: Theme | null;
@@ -569,6 +571,7 @@ export function useDocxCommandBinding(inputs: DocxCommandInputs, showTableGridli
               ...read.tableContext,
               tableLook: read.tableContext.tableLook ?? inheritedTableLook(pkg?.styles, read.tableContext.tableStyleId),
               tableStyles: tableStyleCache.current?.options,
+              sharedTableStyle: current.shared,
             };
           }
           const story = session?.selection()?.head.story;

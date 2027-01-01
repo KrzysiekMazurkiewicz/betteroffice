@@ -956,7 +956,8 @@
       "unsupportedPolicy": "Este comando exige uma ação do usuário na interface do próprio plugin.",
       "pluginUnavailable": "O plugin não está mais ativo.",
       "aborted": "A ação do plugin foi cancelada antes de o comando ser executado.",
-      "unknownTableStyle": "Este documento não tem esse estilo de tabela."
+      "unknownTableStyle": "Este documento não tem esse estilo de tabela.",
+      "tableStyleShared": "Não é possível alterar estilos de tabela enquanto outras pessoas puderem editar o documento."
     }
   },
   "plugins": {

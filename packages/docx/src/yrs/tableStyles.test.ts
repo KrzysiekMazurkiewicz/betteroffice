@@ -1,12 +1,14 @@
 import { afterEach, expect, test } from 'bun:test';
 import { rezipContainer, unzipContainer } from '../docx/wasm';
 import type { YrsCellBorders } from './index';
-import { TIMEOUT, closeCommandEngines, execute, openCommandEngine, selection } from './residentCommandTestSupport';
+import { TIMEOUT, closeCommandEngines, context as commandContext, execute, openCommandEngine, selection } from './residentCommandTestSupport';
+import { preflightDocxCommand } from './residentCommandActions';
 import { projectDocxEditState } from './residentCommandEditState';
-import type { DocxCommandEnvelope } from './residentCommandProtocol';
+import type { DocxCommandEnvelope, DocxCommandHooksEnvironment, DocxCommandIntent } from './residentCommandProtocol';
 import type { TablePayload } from './storyPlainText';
 import { isBuiltinTableStyle } from './tableStyleOptions';
 import { withStyle } from './tableStyleSave';
+import { decodeDocxHostJson } from './yrsSessionFacade';
 
 type Arm = Awaited<ReturnType<typeof openCommandEngine>>;
 
@@ -250,6 +252,81 @@ test('a_file_without_a_styles_part_gets_one', async () => {
   expect(spacing(reopened)).toEqual(before);
 }, TIMEOUT);
 
+test('a_style_and_an_option_keep_what_a_merged_cell_hides', async () => {
+  const note = (id: number, content: string) => `<w:footnote w:id="${id}">${content}</w:footnote>`;
+  const hidden = `<w:p><w:bookmarkStart w:id="4" w:name="Mark"/><w:commentRangeStart w:id="7"/><w:r><w:t>hidden</w:t></w:r><w:commentRangeEnd w:id="7"/>` +
+    '<w:r><w:commentReference w:id="7"/></w:r><w:r><w:footnoteReference w:id="2"/></w:r><w:bookmarkEnd w:id="4"/></w:p>';
+  const plain = await open([cell('A', '<w:vMerge w:val="restart"/>') + cell('B'),
+    `<w:tc><w:tcPr><w:vMerge/></w:tcPr>${hidden}</w:tc>${cell('D')}`], BANDS);
+  const parts = unzipContainer(plain.bytes.slice());
+  const edit = (path: string, change: (xml: string) => string) => {
+    parts[path] = new TextEncoder().encode(change(parts[path] ? new TextDecoder().decode(parts[path]) : ''));
+  };
+  for (const [name, xml] of [
+    ['footnotes', `<w:footnotes ${W}>${note(2, paragraph('Kept note'))}</w:footnotes>`],
+    ['comments', `<w:comments ${W}><w:comment w:id="7" w:author="Ada" w:date="2026-01-01T00:00:00Z">${paragraph('Remark')}</w:comment></w:comments>`],
+  ] as const) {
+    edit(`word/${name}.xml`, () => xml);
+    edit('[Content_Types].xml', (types) => types.replace(/<Override [^>]*PartName="\/word\/comments.xml"[^>]*>/, '').replace('</Types>',
+      `<Override PartName="/word/${name}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${name}+xml"/></Types>`));
+    edit('word/_rels/document.xml.rels', (relationships) => relationships.replace('</Relationships>',
+      `<Relationship Id="rId9${name}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${name}" Target="${name}.xml"/></Relationships>`));
+  }
+  const source = rezipContainer(parts);
+  for (const properties of [{ styleId: 'Bands' }, { look: { lastRow: true } }]) {
+    const arm = await reopen(source.slice());
+    const comments = decodeDocxHostJson(arm.hostJson!, arm.bytes.slice()).document.package.document.comments ?? [];
+    expect(comments).toHaveLength(1);
+    const saved = async () => unzipContainer(new Uint8Array(
+      await arm.engine.save(arm.bytes.slice(), arm.hostJson!, undefined, comments, { full: false })));
+    const text = (written: Record<string, Uint8Array>, name: string) => new TextDecoder().decode(written[`word/${name}.xml`]);
+    for (const step of [() => patch(arm, properties), () => send(arm, 'undo', {}), () => send(arm, 'redo', {})]) {
+      expect(step().status).toBe('applied');
+      const written = await saved();
+      const lower = text(written, 'document').match(/<w:tr[ >].*?<\/w:tr>/gs)![1]!;
+      expect(lower).toContain('<w:vMerge');
+      expect(lower.match(/<w:(?:bookmark|comment|footnote)\w+ [^>]*>|hidden/g)).toEqual([
+        '<w:bookmarkStart w:id="4" w:name="Mark"/>', '<w:commentRangeStart w:id="7"/>', 'hidden', '<w:commentRangeEnd w:id="7"/>',
+        '<w:commentReference w:id="7"/>', '<w:footnoteReference w:id="2"/>', '<w:bookmarkEnd w:id="4"/>',
+      ]);
+      expect(text(written, 'footnotes')).toContain('Kept note');
+      expect(text(written, 'comments')).toContain('Remark');
+    }
+  }
+}, TIMEOUT);
+
+test('a_shared_document_refuses_a_change_of_the_style_but_no_other_property', async () => {
+  const arm = await open(PLAIN, BANDS, 'Bands');
+  const shared = { collaboration: {} } as unknown as DocxCommandHooksEnvironment;
+  const check = (properties: Record<string, unknown>, environment?: DocxCommandHooksEnvironment) => {
+    const command = { session: 'd1-worker', incarnation: 1, seq: arm.seq + 1, basis: { epoch: 1, version: arm.version },
+      kind: 'setTableProperties', payload: { op: 'patch', patch: properties } } as unknown as DocxCommandIntent;
+    return preflightDocxCommand(arm.engine, arm.state, command, commandContext(arm, command), environment);
+  };
+  for (const properties of [{ styleId: 'Bands' }, { styleId: null }, { look: { lastRow: true } }]) {
+    expect(check(properties, shared)).toMatchObject({ status: 'refused', reason: 'unsupported-collaboration' });
+    expect(check(properties)).toMatchObject({ status: 'ready' });
+  }
+  expect(check({ justification: 'center' }, shared)).toMatchObject({ status: 'ready' });
+}, TIMEOUT);
+
+test('a_styles_part_named_in_other_case_takes_the_definition', async () => {
+  const plain = await open(PLAIN, BANDS);
+  const parts = unzipContainer(plain.bytes.slice());
+  parts['word/Styles.xml'] = parts['word/styles.xml']!;
+  delete parts['word/styles.xml'];
+  for (const path of ['[Content_Types].xml', 'word/_rels/document.xml.rels']) {
+    parts[path] = new TextEncoder().encode(new TextDecoder().decode(parts[path]).replace('styles.xml', 'Styles.xml'));
+  }
+  const arm = await reopen(rezipContainer(parts));
+  expect(patch(arm, { styleId: 'GridTable4-Accent1' }).status).toBe('applied');
+  const bytes = new Uint8Array(await arm.engine.save(arm.bytes.slice(), arm.hostJson ?? '', undefined, [], { full: false }));
+  const written = unzipContainer(bytes);
+  expect(Object.keys(written).sort()).toEqual(Object.keys(parts).sort());
+  expect(new TextDecoder().decode(written['word/Styles.xml'])).toContain('w:styleId="GridTable4-Accent1"');
+  expect(payload(await reopen(bytes)).rows[0]!.cells[0]!.tcPr).toMatchObject({ backgroundColor: '4472C4' });
+}, TIMEOUT);
+
 test('a_style_works_through_a_save_with_any_prefix_in_the_styles_part', async () => {
   const stylesXml = BANDS.replace(/(<\/?|\s)w:/g, '$1x:').replace('xmlns:w=', 'xmlns:x=');
   const arm = await open(PLAIN, stylesXml);
@@ -270,4 +347,17 @@ test('a_definition_joins_a_styles_part_with_any_prefix', () => {
     .toBe(`<x:styles xmlns:x=${uri}><x:style x:type="table" x:styleId="Dots"><x:name x:val="Dots"/></x:style></x:styles>`);
   expect(withStyle(`<styles xmlns=${uri}></styles>`, 'Dots', definition))
     .toBe(`<styles xmlns=${uri}><w:style ${W} w:type="table" w:styleId="Dots"><w:name w:val="Dots"/></w:style></styles>`);
+});
+
+test('a_definition_joins_a_styles_part_whatever_its_comments_and_spaces_say', () => {
+  const definition = '<w:style w:type="table" w:styleId="Dots"><w:name w:val="Dots"/></w:style>';
+  const uri = W.slice(9, -1);
+  const other = definition.replaceAll('w:', 'x:');
+  for (const [open, inner, close, style] of [
+    [`<?xml version="1.0"?><!-- <w:styles> --><x:styles xmlns:x="${uri}">`, '', '</x:styles>', other],
+    [`<?note <w:styles ?><x:styles xmlns:x="${uri}">`, '<!-- </x:styles> -->', '</x:styles><!-- </x:styles> -->', other],
+    [`<w:styles ${W}>`, `<!-- ${definition} -->`, '</w:styles>', definition],
+    [`<styles xmlns = '${uri}'>`, '', '</styles >', definition.replace(' ', ` ${W} `)],
+  ] as const) expect(withStyle(open + inner + close, 'Dots', definition)).toBe(open + inner + style + close);
+  expect(() => withStyle('<w:styles>', 'Dots', definition)).toThrow('no readable root');
 });

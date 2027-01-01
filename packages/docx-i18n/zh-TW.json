@@ -956,7 +956,8 @@
       "unsupportedPolicy": "此命令需要使用者在該外掛程式自己的介面中進行操作。",
       "pluginUnavailable": "外掛程式已不再作用中。",
       "aborted": "外掛程式動作在命令執行前已取消。",
-      "unknownTableStyle": "此文件沒有該表格樣式。"
+      "unknownTableStyle": "此文件沒有該表格樣式。",
+      "tableStyleShared": "其他人可以編輯文件時，無法變更表格樣式。"
     }
   },
   "plugins": {

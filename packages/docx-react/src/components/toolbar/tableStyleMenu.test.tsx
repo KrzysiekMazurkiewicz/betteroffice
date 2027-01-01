@@ -74,13 +74,17 @@ test('a choice made with the keyboard gives the keyboard back to the document', 
   }
 });
 
-test('styles are off while suggesting, and a refused style says why', async () => {
-  const suggesting = open(TABLE, 'suggesting').menu();
-  const refused = 'commands.reasons.suggestingUnsupported';
-  for (const role of ['menuitemradio', 'menuitemcheckbox']) {
-    for (const item of suggesting.getAllByRole(role)) expect([item.hasAttribute('disabled'), item.title]).toEqual([true, refused]);
+test('styles are off while suggesting and in a shared document, and a refused style says why', async () => {
+  for (const [menu, refused] of [
+    [() => open(TABLE, 'suggesting').menu(), 'commands.reasons.suggestingUnsupported'],
+    [() => open({ ...TABLE, sharedTableStyle: true }).menu(), 'commands.reasons.tableStyleShared'],
+  ] as const) {
+    const items = menu();
+    for (const role of ['menuitemradio', 'menuitemcheckbox']) {
+      for (const item of items.getAllByRole(role)) expect([item.hasAttribute('disabled'), item.title]).toEqual([true, refused]);
+    }
+    cleanup();
   }
-  cleanup();
   const { harness, choose } = open(TABLE);
   harness.state.result = () => ({ ok: false, failure: { code: 'command-failed', message: 'unknown-table-style' } });
   await choose('menuitemradio', 'Order table');

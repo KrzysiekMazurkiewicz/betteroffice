@@ -956,7 +956,8 @@
       "unsupportedPolicy": "Lệnh này yêu cầu thao tác của người dùng trong giao diện của chính plugin.",
       "pluginUnavailable": "Plugin không còn hoạt động.",
       "aborted": "Hành động của plugin đã bị hủy trước khi lệnh chạy.",
-      "unknownTableStyle": "Tài liệu này không có kiểu bảng đó."
+      "unknownTableStyle": "Tài liệu này không có kiểu bảng đó.",
+      "tableStyleShared": "Không thể thay đổi kiểu bảng khi người khác có thể chỉnh sửa tài liệu."
     }
   },
   "plugins": {

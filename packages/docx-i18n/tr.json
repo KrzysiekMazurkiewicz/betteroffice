@@ -956,7 +956,8 @@
       "unsupportedPolicy": "Bu komut, eklentinin kendi arayüzünde bir kullanıcı işlemi gerektirir.",
       "pluginUnavailable": "Eklenti artık etkin değil.",
       "aborted": "Eklenti eylemi komut çalışmadan önce iptal edildi.",
-      "unknownTableStyle": "Bu belgede böyle bir tablo stili yok."
+      "unknownTableStyle": "Bu belgede böyle bir tablo stili yok.",
+      "tableStyleShared": "Başkaları belgeyi düzenleyebilirken tablo stilleri değiştirilemez."
     }
   },
   "plugins": {

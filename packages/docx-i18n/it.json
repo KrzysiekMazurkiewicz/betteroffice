@@ -956,7 +956,8 @@
       "unsupportedPolicy": "Questo comando richiede un'azione dell'utente nell'interfaccia del plug-in stesso.",
       "pluginUnavailable": "Il plug-in non è più attivo.",
       "aborted": "L'azione del plug-in è stata annullata prima dell'esecuzione del comando.",
-      "unknownTableStyle": "Questo documento non contiene questo stile di tabella."
+      "unknownTableStyle": "Questo documento non contiene questo stile di tabella.",
+      "tableStyleShared": "Non è possibile modificare gli stili di tabella mentre altri possono modificare il documento."
     }
   },
   "plugins": {

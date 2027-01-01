@@ -956,7 +956,8 @@
       "unsupportedPolicy": "このコマンドには、プラグイン自体の UI 内でのユーザー操作が必要です。",
       "pluginUnavailable": "プラグインは現在アクティブではありません。",
       "aborted": "コマンドが実行される前にプラグインの操作がキャンセルされました。",
-      "unknownTableStyle": "この文書にはその表のスタイルがありません。"
+      "unknownTableStyle": "この文書にはその表のスタイルがありません。",
+      "tableStyleShared": "他のユーザーが文書を編集できる間は、表のスタイルを変更できません。"
     }
   },
   "plugins": {

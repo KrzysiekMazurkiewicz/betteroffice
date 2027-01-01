@@ -956,7 +956,8 @@
       "unsupportedPolicy": "Dieser Befehl erfordert eine Benutzeraktion in der eigenen Oberfläche des Plugins.",
       "pluginUnavailable": "Das Plugin ist nicht mehr aktiv.",
       "aborted": "Die Pluginaktion wurde abgebrochen, bevor der Befehl ausgeführt wurde.",
-      "unknownTableStyle": "Dieses Dokument enthält diese Tabellenformatvorlage nicht."
+      "unknownTableStyle": "Dieses Dokument enthält diese Tabellenformatvorlage nicht.",
+      "tableStyleShared": "Tabellenformatvorlagen können nicht geändert werden, solange andere das Dokument bearbeiten können."
     }
   },
   "plugins": {

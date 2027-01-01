@@ -956,7 +956,8 @@
       "unsupportedPolicy": "Deze opdracht vereist een gebruikersactie in de eigen interface van de plug-in.",
       "pluginUnavailable": "De plug-in is niet meer actief.",
       "aborted": "De plug-inactie is geannuleerd voordat de opdracht werd uitgevoerd.",
-      "unknownTableStyle": "Dit document heeft deze tabelstijl niet."
+      "unknownTableStyle": "Dit document heeft deze tabelstijl niet.",
+      "tableStyleShared": "Tabelstijlen kunnen niet worden gewijzigd zolang anderen het document kunnen bewerken."
     }
   },
   "plugins": {

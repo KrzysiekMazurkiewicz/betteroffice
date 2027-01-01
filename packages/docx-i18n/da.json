@@ -956,7 +956,8 @@
       "unsupportedPolicy": "Denne kommando kræver en brugerhandling i selve pluginnets grænseflade.",
       "pluginUnavailable": "Pluginnet er ikke længere aktivt.",
       "aborted": "Pluginhandlingen blev annulleret, før kommandoen blev kørt.",
-      "unknownTableStyle": "Dette dokument har ikke denne tabeltypografi."
+      "unknownTableStyle": "Dette dokument har ikke denne tabeltypografi.",
+      "tableStyleShared": "Tabeltypografier kan ikke ændres, mens andre kan redigere dokumentet."
     }
   },
   "plugins": {

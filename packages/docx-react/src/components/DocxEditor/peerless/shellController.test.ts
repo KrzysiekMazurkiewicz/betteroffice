@@ -1070,6 +1070,12 @@ test('table border actions submit hybrid presets and pen state', async () => {
   expect((submit.mock.calls.at(-1) as unknown[])[0]).toEqual({ kind: 'setTableProperties', payload: { op: 'patch', patch: { look: { firstRow: false } } } });
   submit.mockClear();
   expect(await controller.commands.store.execute('tableAction', { type: 'applyTableStyle', styleId: '' })).toMatchObject({ ok: false, failure: { code: 'invalid-arguments' } });
+  controller.update({ read: read as never, focus() {}, zoom: 1, collaboration: {} } as never);
+  for (const action of [{ type: 'applyTableStyle', styleId: null }, { type: 'tableProperties', props: { look: { firstRow: true } } }] as const) {
+    expect(controller.commands.store.getState('tableAction', action)).toMatchObject({ enabled: false, disabledReason: {
+      code: 'table-style-shared', message: "Table styles can't be changed while others can edit the document." } });
+  }
+  expect(controller.commands.store.getState('tableAction', { type: 'tableProperties', props: { justification: 'center' } })).toMatchObject({ enabled: true });
   expect(submit).not.toHaveBeenCalled();
   const current = viewStore.getSnapshot();
   viewStore.acceptWorkerState(current.identity, { ...current, epoch: 1, selection: null,
