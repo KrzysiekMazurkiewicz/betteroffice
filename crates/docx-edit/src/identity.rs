@@ -46,7 +46,9 @@ use yrs::{
 
 use crate::bridge::run_size_provenance::ParagraphSizes;
 use crate::format::KeptReason;
+use crate::ops::table::style::released_payload;
 use crate::page_references::{Shown, holds_unit, renumbered, units_width};
+use crate::seed::SourceMetadata;
 use crate::{
     EditCtx, EditError, EditResult, EditingDoc, KIND_KEY, PARA_ID, ParagraphId, STORIES, StoryId,
     map_string, pilcrows, story_ref,
@@ -5747,9 +5749,16 @@ impl EditingDoc {
                     went: width == 0 && gone_at(key.as_str(), was),
                 })
             };
-            if let Some((mut spliced, stale)) =
-                spliced_part(&source, index, seeded, &live, &by_key, load_xml, isolated)
-            {
+            if let Some((mut spliced, stale)) = spliced_part(
+                &source,
+                index,
+                seeded,
+                &live,
+                &by_key,
+                metadata.as_deref(),
+                load_xml,
+                isolated,
+            ) {
                 let same_stories = part_stories(seeded, part)
                     .keys()
                     .eq(part_stories(&live, part).keys());
@@ -6873,13 +6882,13 @@ fn shaped_table_payload(
 fn admit_row_splices(
     was: &UnitState,
     now: &UnitState,
-    origin: (&SourceIndex, usize, bool),
+    origin: (&SourceIndex, usize, bool, Option<&SourceMetadata>),
     before: &BTreeMap<&String, &StoryState>,
     after: &BTreeMap<&String, &StoryState>,
     edits: &mut RowSplices,
     simple_table: impl Fn(u32) -> bool,
 ) -> Option<()> {
-    let (source, index, patch_tables) = origin;
+    let (source, index, patch_tables, metadata) = origin;
     if was.blocks == now.blocks {
         return Some(());
     }
@@ -6903,7 +6912,10 @@ fn admit_row_splices(
         if was[0]["embed"] != "table" || now[0]["embed"] != "table" || was[1] != now[1] {
             return None;
         }
-        let mut old_payload = was[0]["payload"].as_object()?.clone();
+        let payload = &was[0]["payload"];
+        let released = released_payload(payload, &now[0]["payload"], metadata);
+        let payload = released.as_ref().unwrap_or(payload);
+        let mut old_payload = payload.as_object()?.clone();
         let mut new_payload = now[0]["payload"].as_object()?.clone();
         let old_rows = old_payload.remove("rows")?;
         let new_rows = new_payload.remove("rows")?;
@@ -6920,7 +6932,7 @@ fn admit_row_splices(
         );
         let simple = patch_tables
             && old_keys == new_keys
-            && simple_table_payload(&was[0]["payload"], before)
+            && simple_table_payload(payload, before)
             && simple_table_payload(&now[0]["payload"], after)
             && old_keys.iter().flatten().any(|story| {
                 before.get(&story.to_string()).is_some_and(|state| {
@@ -6966,7 +6978,7 @@ fn admit_row_splices(
                             < old.iter().position(|story| story == &pair[1])
                     })
             })
-            && simple_table_payload(&was[0]["payload"], before)
+            && simple_table_payload(payload, before)
             && shaped_table_payload(&now[0]["payload"], after);
         if simple || merged {
             for story in old_keys.iter().flatten() {
@@ -6977,7 +6989,7 @@ fn admit_row_splices(
             let ordinals = row_ordinals(&old_keys.iter().flatten().copied().collect::<Vec<_>>())?;
             edits.tables.push(S13TablePatch {
                 ordinal: *ordinals.first()?,
-                before: was[0]["payload"].clone(),
+                before: payload.clone(),
                 after: now[0]["payload"].clone(),
             });
             continue;
@@ -7134,12 +7146,14 @@ fn plain_cell_segment(run: &crate::StorySegment) -> bool {
 /// embeds except for a table that now leads its successor, and a paragraph the source lacks
 /// holds none and sits next to a source paragraph of its story with no block embed between
 /// them, unless it is an empty editor-only one.
+#[allow(clippy::too_many_arguments)]
 fn spliced_part<'a>(
     source: &SourceIndex,
     index: usize,
     seeded: &HashMap<String, Arc<StoryState>>,
     live: &HashMap<String, Arc<StoryState>>,
     by_key: &HashMap<&str, &Pilcrow>,
+    metadata: Option<&SourceMetadata>,
     load_xml: impl Fn() -> Option<&'a str>,
     isolated: Option<&EditingDoc>,
 ) -> Option<(SplicedPart, HashSet<String>)> {
@@ -7200,7 +7214,7 @@ fn spliced_part<'a>(
                 admit_row_splices(
                     was,
                     is,
-                    (source, index, patch_tables),
+                    (source, index, patch_tables, metadata),
                     &before,
                     &after,
                     &mut rows,

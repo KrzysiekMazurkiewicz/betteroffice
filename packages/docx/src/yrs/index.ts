@@ -82,6 +82,7 @@ import type {
   DocxPagedStructuredContent,
   DocxSnapshotLayoutMap,
 } from './pagedExport';
+import type { DocxTableLook } from './residentCommandProtocol';
 import { preparedDigests, randomClientId, wrapSession } from './yrsSessionFacade';
 export { decodeDocxHostJson } from './yrsSessionFacade';
 import type { DocxPngOptions, DocxPngTarget } from '../layout/render/png';
@@ -109,6 +110,12 @@ export type {
   DocxCommandConnection,
   DocxCommandInitReply,
 } from './residentCommandProtocol';
+export type { DocxTableStyleBorder, DocxTableStyleOption, DocxTableStyleRegion, DocxTableStyleRegionName } from './tableStyleOptions';
+/** @internal */
+export type { DocxTableLook } from './residentCommandProtocol';
+export { tableStyleOptions } from './tableStyleOptions';
+/** @internal */
+export { tableLookFlags } from './tableParagraphFormatting';
 /** @internal */
 export type {
   DocxEngineWorkerHostModule,
@@ -1059,6 +1066,10 @@ export interface YrsTablePropertiesPatch {
   /** Title and description for screen readers. */
   caption?: string | null;
   description?: string | null;
+  /** A style of the document or a built-in one of Word; `null` leaves the table without a style. */
+  styleId?: string | null;
+  /** The parts of the table that the table style formats on their own. */
+  look?: Partial<DocxTableLook>;
 }
 
 /** Undo grouping for tracked local transactions. */
