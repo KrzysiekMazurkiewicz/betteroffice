@@ -46,6 +46,7 @@ import {
   createdListReferences, plannedListDefinitions, RelationshipTargetError, resolvedRelationshipTarget, withCreatedListIds,
   writeListDefinitionParts,
 } from './listDefinitionSave';
+import { missingTableStyles, withStyle } from './tableStyleSave';
 
 /** A saved paragraph's session anchor and the persisted anchor that resolves to it once reopened. */
 export interface DocxSavedParagraph {
@@ -920,6 +921,16 @@ async function writeSessionSaveInternal(
   if (lists.length) {
     const parts = unzipContainer(bytes);
     if (writeListDefinitionParts(parts, lists)) bytes = rezipContainer(parts);
+  }
+  const tableStyles = missingTableStyles(document, storyBlocks(output));
+  if (tableStyles.length) {
+    const parts = unzipContainer(bytes);
+    const source = parts['word/styles.xml'];
+    if (!source) throw new Error('Table styles require a styles part');
+    parts['word/styles.xml'] = new TextEncoder().encode(tableStyles.reduce(
+      (styles, [styleId, definition]) => withStyle(styles, styleId, definition), new TextDecoder().decode(source)
+    ));
+    bytes = rezipContainer(parts);
   }
   engineProgress();
   const held = session.writtenParagraphIds(bytes);

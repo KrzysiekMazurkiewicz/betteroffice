@@ -561,7 +561,7 @@ const ON_OFF_RUN_PROPERTIES = new Set<string>([
 ]);
 
 const SOURCE_RUN_PROPERTIES = [
-  'bold', 'italic', 'fontSize', 'boldCs', 'italicCs', 'fontSizeCs', 'language', 'fontFamily', 'snapToGrid',
+  'bold', 'italic', 'fontSize', 'boldCs', 'italicCs', 'fontSizeCs', 'language', 'fontFamily', 'snapToGrid', 'color',
 ] as const;
 
 const lentByLinkStyle = (mark: unknown): boolean => asObject(mark)?.inheritedHyperlink === true;

@@ -4924,6 +4924,11 @@ pub fn serialize_docx_s12(env: Env, request_json: String) -> Result<String> {
     docx_engine::serialize_docx_s12(&request_json).map_err(|error| map_error(env, error))
 }
 
+#[napi(catch_unwind, js_name = "builtinTableStyles")]
+pub fn builtin_table_styles() -> String {
+    docx_engine::builtin_table_styles()
+}
+
 #[napi(catch_unwind, js_name = "paragraphPatchWriterVersion")]
 pub fn paragraph_patch_writer_version() -> u32 {
     docx_engine::paragraph_patch_writer_version()

@@ -4,6 +4,7 @@ use std::fmt;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use docx_parse::builtin_table_styles::builtin_table_styles;
 use docx_parse::serializer::{XmlWriter, escape_xml, js_number};
 use ooxml_opc::PackageBytes;
 use serde::de::{MapAccess, SeqAccess, Visitor};
@@ -468,6 +469,13 @@ struct BodyInlineSlot {
 
 const RETAINED_PARAGRAPH_PROPERTIES: [&str; 3] = ["tabs", "borders", "shading"];
 
+fn builtin_name(style_id: &str) -> Option<&'static str> {
+    builtin_table_styles()
+        .iter()
+        .find(|builtin| builtin.style.style_id == style_id)
+        .and_then(|builtin| builtin.style.name.as_deref())
+}
+
 /// Package context retained after lowering, for planning host edits and exporting in Rust.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -479,6 +487,9 @@ pub(crate) struct SourceMetadata {
     peer_patch_table_styles: OnceLock<PatchTableStyles>,
     #[serde(skip)]
     patch_paragraph_styles: OnceLock<Option<PatchParagraphStyles>>,
+    /// The styles with Word's built-in table styles, for a table that names one the file lacks.
+    #[serde(skip)]
+    builtin_styles: OnceLock<StyleResolver>,
     #[serde(skip)]
     pub(crate) preview_shape_sources: Option<crate::bridge::GroupPictureSources>,
 }
@@ -843,11 +854,13 @@ impl UnseededTableStyle<'_> {
     }
 }
 
-/// Style resolution for the text of a cell of a table the seed never projected: what an export
-/// writes for it is compared against the styles alone, and what reopening that export seeds
-/// resolves through the cell's table style properties as well.
+/// Style resolution for the text of a cell whose table style the seed did not write into it: what
+/// an export writes for it is compared against the styles, and against the table style properties
+/// its text was seeded with if any, and what reopening that export seeds resolves through the
+/// cell's table style properties as well.
 pub(crate) struct CellTextStyle {
     source: Arc<SourceMetadata>,
+    exported: StyleResolver,
     styles: StyleResolver,
 }
 
@@ -859,12 +872,29 @@ impl std::fmt::Debug for CellTextStyle {
 
 impl CellTextStyle {
     pub(crate) fn new(source: Arc<SourceMetadata>) -> Self {
+        let exported = source.styles.clone();
         let styles = source.styles.clone();
-        Self { source, styles }
+        Self {
+            source,
+            exported,
+            styles,
+        }
     }
 
-    /// Resolves through the table style paragraph and run properties of one cell.
-    pub(crate) fn set_cell(&mut self, (paragraph, run): (Option<Value>, Option<Value>)) {
+    /// Resolves through the table style paragraph and run properties of one cell, whose text was
+    /// seeded in `seeded_story` if it was.
+    pub(crate) fn set_cell(
+        &mut self,
+        seeded_story: Option<&str>,
+        (paragraph, run): (Option<Value>, Option<Value>),
+    ) {
+        let (seeded_paragraph, seeded_run) = seeded_story
+            .and_then(|story| self.source.cell_table_styles(story))
+            .cloned()
+            .unwrap_or_default();
+        self.exported
+            .set_table_paragraph_formatting(seeded_paragraph);
+        self.exported.set_table_run_formatting(seeded_run);
         self.styles.set_table_paragraph_formatting(paragraph);
         self.styles.set_table_run_formatting(run);
     }
@@ -875,7 +905,7 @@ impl CellTextStyle {
         paragraph_style: Option<&str>,
         run_style: Option<&str>,
     ) -> JsonObject {
-        self.source.styles.run_attrs(paragraph_style, run_style)
+        self.exported.run_attrs(paragraph_style, run_style)
     }
 
     /// What an export compares the properties of a paragraph of `paragraph_style` against.
@@ -883,8 +913,7 @@ impl CellTextStyle {
         &self,
         paragraph_style: Option<&str>,
     ) -> Option<Value> {
-        self.source
-            .styles
+        self.exported
             .resolve_paragraph_style(paragraph_style)
             .paragraph
             .clone()
@@ -1007,6 +1036,18 @@ impl SourceMetadata {
             })
     }
 
+    /// The id of the table style called `name`, whatever its formatting.
+    fn table_style_called(&self, name: &str) -> Option<String> {
+        let mut styles = self.styles.styles.iter();
+        let (id, _) = styles.find(|(_, style)| {
+            string(field(Some(style), "type")) == Some("table")
+                && string(field(Some(style), "name"))
+                    .and_then(|names| names.split(',').next())
+                    .is_some_and(|own| own.trim().eq_ignore_ascii_case(name))
+        })?;
+        Some(id.clone())
+    }
+
     /// Style resolution for the cells of `table`, a table the seed never projected, in the parsed
     /// model shape: `formatting`, `columnWidths` and `rows` with their `formatting` and `cells`.
     pub(crate) fn unseeded_table_style(
@@ -1016,8 +1057,9 @@ impl SourceMetadata {
     ) -> UnseededTableStyle<'_> {
         let columns = table_column_count(&table);
         let edge_columns = row_total_columns(&table);
+        let style_id = string(field(field(Some(&table), "formatting"), "styleId"));
         UnseededTableStyle {
-            styles: &self.styles,
+            styles: self.table_styles(style_id),
             table,
             theme,
             columns,
@@ -1054,7 +1096,65 @@ impl SourceMetadata {
         style_id: Option<&str>,
         bidi: bool,
     ) -> [Option<f64>; 4] {
-        self.styles.table_cell_margins(style_id, bidi)
+        self.table_styles(style_id)
+            .table_cell_margins(style_id, bidi)
+    }
+
+    /// The styles that resolve `style_id`: with Word's built-in table styles if only they define it.
+    /// Those take their cell margins from the document's Normal Table, else have those of Word's.
+    fn table_styles(&self, style_id: Option<&str>) -> &StyleResolver {
+        if !style_id.is_some_and(|id| self.builtin_table_style(id)) {
+            return &self.styles;
+        }
+        self.builtin_styles.get_or_init(|| {
+            let mut styles = self.styles.clone();
+            let normal = styles
+                .default_table
+                .clone()
+                .filter(|_| self.defines_normal_table());
+            let defined = Arc::make_mut(&mut styles.styles);
+            for builtin in builtin_table_styles() {
+                let mut style = builtin.style.clone();
+                if let Some(properties) = style.tbl_pr.as_mut().filter(|_| normal.is_some()) {
+                    properties.cell_margins = None;
+                }
+                style.based_on = normal.clone();
+                let style = serde_json::to_value(style).expect("a parsed style serializes");
+                let id = builtin.style.style_id.clone();
+                defined.entry(id).or_insert(style);
+            }
+            styles
+        })
+    }
+
+    pub(crate) fn defines_table_style(&self, style_id: &str) -> bool {
+        string(field(self.styles.style(style_id), "type")) == Some("table")
+    }
+
+    /// The id a table takes to use the style `style_id`: a table style of the document, or a
+    /// built-in one, which the document may define under another id.
+    pub(crate) fn table_style_id(&self, style_id: &str) -> Option<String> {
+        if self.defines_table_style(style_id) {
+            return Some(style_id.to_owned());
+        }
+        if !self.styles.enabled || self.styles.style(style_id).is_some() {
+            return None;
+        }
+        let name = builtin_name(style_id)?;
+        Some(
+            self.table_style_called(name)
+                .unwrap_or_else(|| style_id.to_owned()),
+        )
+    }
+
+    /// Whether the default table style is Word's Normal Table, on which Word bases the others.
+    pub(crate) fn defines_normal_table(&self) -> bool {
+        string(field(self.styles.default_style("table"), "name")) == Some("Normal Table")
+    }
+
+    /// Whether only Word's built-in table styles define `style_id`.
+    pub(crate) fn builtin_table_style(&self, style_id: &str) -> bool {
+        self.styles.style(style_id).is_none() && builtin_name(style_id).is_some()
     }
 
     /// The bottom side the merged cell `story` was opened with, if its last row gives it another.
@@ -1094,11 +1194,7 @@ impl SourceMetadata {
         else {
             return false;
         };
-        let table = self.structure.patch_table_styles.get(story).or_else(|| {
-            self.peer_patch_table_styles
-                .get()
-                .and_then(|styles| styles.get(story))
-        });
+        let table = self.cell_table_styles(story);
         if !styles.defaults_supported
             || table.is_some_and(|(paragraph, _)| {
                 object(paragraph.as_ref()).is_some_and(|properties| !properties.is_empty())
@@ -1312,13 +1408,16 @@ impl SourceMetadata {
         }
     }
 
-    pub(crate) fn story_styles(&self, story: &str) -> Cow<'_, StyleResolver> {
-        let table_context = self.structure.patch_table_styles.get(story).or_else(|| {
+    fn cell_table_styles(&self, story: &str) -> Option<&(Option<Value>, Option<Value>)> {
+        self.structure.patch_table_styles.get(story).or_else(|| {
             self.peer_patch_table_styles
                 .get()
                 .and_then(|styles| styles.get(story))
-        });
-        let Some((paragraph, run)) = table_context else {
+        })
+    }
+
+    pub(crate) fn story_styles(&self, story: &str) -> Cow<'_, StyleResolver> {
+        let Some((paragraph, run)) = self.cell_table_styles(story) else {
             return Cow::Borrowed(&self.styles);
         };
         let mut styles = self.styles.clone();
@@ -9852,6 +9951,7 @@ fn seed_lowered(
             read,
             peer_patch_table_styles: OnceLock::new(),
             patch_paragraph_styles: OnceLock::new(),
+            builtin_styles: OnceLock::new(),
             preview_shape_sources,
         },
         0,
@@ -10053,6 +10153,7 @@ pub(crate) fn replica_source(
             read,
             peer_patch_table_styles: OnceLock::new(),
             patch_paragraph_styles: OnceLock::new(),
+            builtin_styles: OnceLock::new(),
             preview_shape_sources: None,
         },
         index,

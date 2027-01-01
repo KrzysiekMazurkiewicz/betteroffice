@@ -327,6 +327,8 @@ export declare class RunInheritance {
 
 export declare function build_display_list_json(input: string): string
 
+export declare function builtinTableStyles(): string
+
 export declare function clear_measure_fonts(): void
 
 export declare function close_display_list(handle: number): void

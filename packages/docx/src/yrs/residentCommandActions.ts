@@ -4,6 +4,7 @@ import { applyCommandBatch, commandBatchRequest } from './residentCommandBatches
 import { isTableUnavailableRefusal } from './tableUnavailable';
 import { isCellHasNoStoryRefusal } from './cellRefusal';
 import { selectedShape, shapeRefusal } from './shapeDraft';
+import { isUnknownTableStyleRefusal } from './tableStyleOptions';
 import { createProposalRegistry } from './proposals';
 import { applyReviewCommand, grantedHostProposal, preflightReviewCommand, reviewCommandKeys, type ReviewCommand } from './residentReviewCommands';
 import { applyListToggle } from './listCommands';
@@ -300,6 +301,10 @@ function validTablePatch(value: unknown): boolean {
     indent: nullable((entry) => Number.isSafeInteger(entry) && Math.abs(entry as number) <= MAX_TABLE_TWIPS),
     caption: nullable(string),
     description: nullable(string),
+    styleId: nullable((entry) => string(entry) && entry !== ''),
+    look: (look) => object(look) && Object.keys(look).length > 0 && fields(look, {
+      firstRow: boolean, lastRow: boolean, firstColumn: boolean, lastColumn: boolean, noHBand: boolean, noVBand: boolean,
+    }),
   });
 }
 
@@ -1474,7 +1479,7 @@ export function applyDocxCommand(
     // table cell that has no story and a shape it cannot take, before it writes anything; no command
     // writes before its first table operation (TABLE-COMMANDS.md).
     const reason = isTableUnavailableRefusal(error) ? 'table-unavailable' : engine.proposalEngine.version() !== version ? null
-      : isLockedContentRefusal(error) ? 'locked-target' : shapeRefusal(error) ?? (isCellHasNoStoryRefusal(error) ? 'unsupported' : null);
+      : isLockedContentRefusal(error) ? 'locked-target' : shapeRefusal(error) ?? (isCellHasNoStoryRefusal(error) ? 'unsupported' : isUnknownTableStyleRefusal(error) ? 'unknown-table-style' : null);
     if (!reason) throw error;
     if (cells !== undefined) {
       // The engine refuses a shape after the selection of its command was taken; the one before it comes back.
