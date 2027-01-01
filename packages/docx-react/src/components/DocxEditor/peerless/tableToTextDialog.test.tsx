@@ -62,7 +62,7 @@ test('converts with a tab, a semicolon, another character or paragraph marks', a
 test('waits for one character', async () => {
   const { form, change, apply, execute } = open();
   change('Separator', 'other');
-  for (const wrong of ['', '--']) {
+  for (const wrong of ['', '--', '\uFFFF']) {
     change('Character', wrong);
     await apply();
     expect(form.getByLabelText('Character').getAttribute('aria-invalid')).toBe('true');
@@ -78,6 +78,8 @@ test('a refused conversion keeps the dialog open and says why', async () => {
     ['list-item', 'A list item would lose its number or bullet. Choose the paragraph mark as the separator.'],
     ['unsupported-content', "The table holds something that text can't keep, such as a content control with no paragraph after it."],
     ['pending-revisions', 'The table has tracked changes. Accept or reject them first.'],
+    ['locked-target', "This content is locked and can't be changed."],
+    ['unsupported-collaboration', "This change can't be made while others can edit the document."],
     ['a-later-reason', 'The command could not be completed.'],
   ]) {
     answer({ ok: false, failure: { code: 'command-failed', message: message! } });

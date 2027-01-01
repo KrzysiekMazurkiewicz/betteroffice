@@ -2,9 +2,11 @@ import { afterEach, expect, test } from 'bun:test';
 import { rezipPartsToArrayBuffer, toBytes } from '../docx/rezip/parts';
 import { unzipContainer } from '../wasm/opc';
 import {
-  TIMEOUT, closeCommandEngines, command, execute, openCommandEngine, selection, type OpenedCommandArm,
+  TIMEOUT, closeCommandEngines, command, context, execute, openCommandEngine, selection, type OpenedCommandArm,
 } from './residentCommandTestSupport';
-import type { DocxCommandPayloads } from './residentCommandProtocol';
+import { assertBookmarkInvariant } from '../docx/__testSupport__/bookmarkInvariant';
+import { preflightDocxCommand } from './residentCommandActions';
+import type { DocxCommandHooksEnvironment, DocxCommandPayloads } from './residentCommandProtocol';
 import { decodeDocxHostJson } from './yrsSessionFacade';
 
 const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
@@ -123,6 +125,41 @@ test('a nested table stays whole between paragraph marks and is saved', async ()
   expect(texts(unrolled)).toEqual(['Before', 'A', 'B', 'x', 'y', 'z', 'After']);
 }, TIMEOUT);
 
+test('a bookmark around the table, or up to it, keeps its place around the text', async () => {
+  const mark = { start: '<w:bookmarkStart w:id="7" w:name="Area"/>', end: '<w:bookmarkEnd w:id="7"/>' };
+  const two = table([cell(paragraph(run('A'))) + cell(paragraph(run('B'))), cell(paragraph(run('C'))) + cell(paragraph(run('D')))]);
+  const order = (xml: string) => xml.replaceAll(/<w:bookmarkStart[^>]*>/gu, '[').replaceAll(/<w:bookmarkEnd[^>]*>/gu, ']')
+    .replaceAll('</w:p>', '¶').replaceAll(/<[^>]*>/gu, '');
+  for (const [body, expected] of [
+    [mark.start + two + mark.end, 'Before¶[A;B¶C;D¶]After¶'],
+    [mark.start + two + paragraph(run('Mid')) + mark.end, 'Before¶[A;B¶C;D¶Mid¶]After¶'],
+    [mark.start + paragraph(run('Mid')) + mark.end + two, 'Before¶[Mid¶]A;B¶C;D¶After¶'],
+    [two + mark.start + paragraph(run('Mid')) + mark.end, 'Before¶A;B¶C;D¶[Mid¶]After¶'],
+  ]) {
+    const bytes = source(body!);
+    const arm = await open(bytes);
+    select(arm, 'C');
+    expect(convert(arm, { separator: ';' }).status).toBe('applied');
+    const saved = await save(arm, bytes);
+    assertBookmarkInvariant(bytes, saved);
+    expect(order(documentXml(saved))).toBe(expected!);
+    const again = await open(saved);
+    expect(order(documentXml(await save(again, saved)))).toBe(expected!);
+    expect(execute(arm, command(arm, 'undo', {})).status).toBe('applied');
+    expect(order(documentXml(await save(arm, bytes)))).toBe(order(documentXml(bytes)));
+  }
+}, TIMEOUT);
+
+test('a shared document refuses the conversion', async () => {
+  const arm = await open(source(table([cell(paragraph(run('A'))) + cell(paragraph(run('B')))])));
+  select(arm, 'A');
+  const intent = command(arm, 'convertTableToText', { separator: 'tab' });
+  const shared = { collaboration: {} } as unknown as DocxCommandHooksEnvironment;
+  expect(preflightDocxCommand(arm.engine, arm.state, intent, context(arm, intent), shared))
+    .toMatchObject({ status: 'refused', reason: 'unsupported-collaboration' });
+  expect(preflightDocxCommand(arm.engine, arm.state, intent, context(arm, intent))).toMatchObject({ status: 'ready' });
+}, TIMEOUT);
+
 test('a conversion the document cannot make says why and changes nothing', async () => {
   const control = `<w:sdt><w:sdtPr/><w:sdtContent>${paragraph(run('in'))}</w:sdtContent></w:sdt>`;
   const item = paragraph(run('Item'), '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>');
@@ -131,6 +168,7 @@ test('a conversion the document cannot make says why and changes nothing', async
   const version = arm.engine.proposalEngine.version();
   for (const [payload, reason] of [
     [{}, 'list-item'], [{ separator: '' }, 'invalid-payload'], [{ separator: ';;' }, 'invalid-payload'], [{ separator: '\n' }, 'invalid-payload'],
+    [{ separator: '\uFFFE' }, 'invalid-payload'], [{ separator: '\uFFFF' }, 'invalid-payload'],
     [{ separator: 'tab', nestedTables: 1 as never }, 'invalid-payload'],
     [{ suggesting: { name: 'W', date: '2026-01-01' } }, 'unsupported-suggesting'],
   ] as const) expect([reason, convert(arm, payload)]).toMatchObject([reason, { status: 'refused', reason }]);

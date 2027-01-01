@@ -181,6 +181,9 @@ pub(crate) struct CellLayout {
     pub story: Option<String>,
     /// The source cell holds text or drawings.
     pub content: bool,
+    /// A vertical merge hides the cell, which holds more than empty paragraphs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hides: bool,
 }
 
 #[derive(Serialize, Deserialize)]

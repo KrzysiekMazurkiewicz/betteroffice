@@ -39,6 +39,8 @@ export interface DocxCommandEnvironment {
   status: 'ready' | 'loading' | 'empty' | 'unavailable';
   readOnly: boolean;
   mode: EditorMode;
+  /** Others can edit the document at the same time. */
+  shared?: boolean;
   modeControl: DocxCommandControl;
   sidebarOpen: boolean;
   sidebarControl: DocxCommandControl;
@@ -78,6 +80,7 @@ const REASON_KEYS: Record<DocxCommandFailureCode, TranslationKey> = {
   'read-only': 'commands.reasons.readOnly',
   'viewing-mode': 'commands.reasons.viewingMode',
   'suggesting-unsupported': 'commands.reasons.suggestingUnsupported',
+  'collaboration-unsupported': 'commands.reasons.collaborationUnsupported',
   'selection-required': 'commands.reasons.selectionRequired',
   'unsupported-selection': 'commands.reasons.unsupportedSelection',
   'unsupported-story': 'commands.reasons.unsupportedStory',
@@ -464,7 +467,7 @@ function validTableAction(value: unknown): boolean {
     case 'convertToText':
       return (
         typeof value.separator === 'string' &&
-        /^(?:paragraph|tab|[^\p{Cc}\p{Cs}])$/u.test(value.separator) &&
+        /^(?:paragraph|tab|[^\p{Cc}\p{Cs}\uFFFE\uFFFF])$/u.test(value.separator) &&
         [undefined, true, false].includes(value.nestedTables as boolean | undefined)
       );
     case 'applyTableStyle':
@@ -505,6 +508,9 @@ function evaluateTableAction(env: DocxCommandEnvironment, action: DocxTableActio
     case 'borderDiagonalDown':
     case 'borderDiagonalUp':
       return table.cellDiagonals ? null : 'unsupported-command';
+    case 'convertToText':
+    case 'openConvertToText':
+      return env.shared ? 'collaboration-unsupported' : null;
     default:
       return null;
   }

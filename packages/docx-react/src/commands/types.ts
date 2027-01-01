@@ -328,6 +328,7 @@ export type DocxCommandDisabledCode =
   | 'read-only'
   | 'viewing-mode'
   | 'suggesting-unsupported'
+  | 'collaboration-unsupported'
   | 'selection-required'
   | 'unsupported-selection'
   | 'unsupported-story'

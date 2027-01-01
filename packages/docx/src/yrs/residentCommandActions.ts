@@ -440,6 +440,7 @@ function validCommandIntent(
   const policy = commandPolicy(command.kind);
   if (policy?.session === 'collaboration' && !environment?.collaboration) return refuse('unsupported-command');
   if (command.kind === 'moveEmbed' && environment?.collaboration) return refuse('unsupported-command');
+  if (command.kind === 'convertTableToText' && environment?.collaboration) return refuse('unsupported-collaboration');
   if (['setContentControlValue', 'addRepeatingItem', 'removeRepeatingItem'].includes(command.kind)) {
     const keys = command.kind === 'setContentControlValue' ? ['handle', 'value', 'expectVersion'] : ['handle', 'expectVersion'];
     return Object.keys(payload).every(key => keys.includes(key)) && string(payload.handle) && string(payload.expectVersion) &&
@@ -586,7 +587,7 @@ function validCommandIntent(
       if (!oneOf('left', 'right')(payload.side)) return refuse('invalid-payload');
       break;
     case 'convertTableToText':
-      if (!string(payload.separator) || !(['paragraph', 'tab'].includes(payload.separator) || /^[^\p{Cc}\p{Cs}]$/u.test(payload.separator)) ||
+      if (!string(payload.separator) || !(['paragraph', 'tab'].includes(payload.separator) || /^[^\p{Cc}\p{Cs}\uFFFE\uFFFF]$/u.test(payload.separator)) ||
         (payload.nestedTables !== undefined && !boolean(payload.nestedTables))) return refuse('invalid-payload');
       break;
     case 'splitTableCell':

@@ -1082,14 +1082,14 @@ test('table border actions submit hybrid presets and pen state', async () => {
     payload: { borders: { top: { style: 'single', size: 12, color: { rgb: 'FF0000' } } } } });
 });
 
-test('table to text opens its dialog, submits the separator and is refused while suggesting', async () => {
+test('table to text opens its dialog, submits the separator and is refused while suggesting or sharing', async () => {
   const { controller, submit, read } = tableFixture();
   for (const conversion of [{ separator: 'tab' }, { separator: 'paragraph', nestedTables: false }]) {
     expect(await controller.commands.store.execute('tableAction', { type: 'convertToText', ...conversion })).toMatchObject({ ok: true });
     expect((submit.mock.calls.at(-1) as unknown[])[0]).toEqual({ kind: 'convertTableToText', payload: conversion });
   }
   submit.mockClear();
-  for (const separator of ['', ';;', '\n', 7]) {
+  for (const separator of ['', ';;', '\n', '\uFFFF', 7]) {
     expect(await controller.commands.store.execute('tableAction', { type: 'convertToText', separator } as never)).toMatchObject({ ok: false, failure: { code: 'invalid-arguments' } });
   }
   const openTableToText = mock(() => {});
@@ -1099,6 +1099,11 @@ test('table to text opens its dialog, submits the separator and is refused while
   controller.update({ read: read as never, focus() {}, zoom: 1, mode: 'suggesting' } as never);
   for (const action of [{ type: 'openConvertToText' }, { type: 'convertToText', separator: 'tab' }] as const) {
     expect(controller.commands.store.getState('tableAction', action)).toMatchObject({ enabled: false, disabledReason: { code: 'suggesting-unsupported' } });
+  }
+  controller.update({ read: read as never, focus() {}, zoom: 1, collaboration: {} } as never);
+  for (const action of [{ type: 'openConvertToText' }, { type: 'convertToText', separator: 'tab' }] as const) {
+    expect(controller.commands.store.getState('tableAction', action)).toMatchObject({ enabled: false,
+      disabledReason: { code: 'collaboration-unsupported', message: "This change can't be made while others can edit the document." } });
   }
   expect(submit).not.toHaveBeenCalled();
 });

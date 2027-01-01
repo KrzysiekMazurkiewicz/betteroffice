@@ -82,7 +82,7 @@ const SEPARATORS = [
   { value: ';', labelKey: 'dialogs.tableConversion.semicolon' },
   { value: 'other', labelKey: 'dialogs.tableConversion.other' },
 ] as const;
-const ONE_CHARACTER = /^[^\p{Cc}\p{Cs}]$/u;
+const ONE_CHARACTER = /^[^\p{Cc}\p{Cs}\uFFFE\uFFFF]$/u;
 
 /** What stands between two cells in text; `null` until the other character is typed. */
 function useSeparator() {

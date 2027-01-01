@@ -9,6 +9,8 @@ const REASONS: Readonly<Record<string, TranslationKey>> = {
   'invalid-cell-target': 'commands.reasons.unsupportedSelection',
   'invalid-selection': 'commands.reasons.unsupportedSelection',
   'read-only': 'commands.reasons.readOnly',
+  'locked-target': 'commands.reasons.lockedContent',
+  'unsupported-collaboration': 'commands.reasons.collaborationUnsupported',
 };
 
 /** Why the document refused a conversion, in words: the worker names its reason with a code. */

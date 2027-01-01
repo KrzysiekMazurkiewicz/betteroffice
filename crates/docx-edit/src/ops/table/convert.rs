@@ -27,6 +27,10 @@ use crate::{
     story_ref,
 };
 
+/// The blocks that a conversion put this table or paragraph in place of, so that saving knows where
+/// a bookmark around them belongs.
+const REPLACED_BLOCKS: &str = "replacedBlocks";
+
 /// What stands between two cells in text: a paragraph mark, or one character.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Separator {
@@ -35,13 +39,15 @@ pub(crate) enum Separator {
 }
 
 impl Separator {
-    /// `name` is `paragraph`, `tab` or one character.
+    /// `name` is `paragraph`, `tab` or one character that XML can hold.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let mut chars = name.chars();
         match (name, chars.next(), chars.next()) {
             ("paragraph", ..) => Some(Self::Paragraph),
             ("tab", ..) => Some(Self::Character('\t')),
-            (_, Some(separator), None) if !separator.is_control() => {
+            (_, Some(separator), None)
+                if !separator.is_control() && !matches!(separator, '\u{fffe}' | '\u{ffff}') =>
+            {
                 Some(Self::Character(separator))
             }
             _ => None,
@@ -299,14 +305,29 @@ impl Unrolling {
     }
 }
 
-/// Whether the insertion or deletion of a row or cell is pending.
+/// Whether a tracked change of the table, its rows or its cells is pending.
 fn has_pending_cells(data: &TableData) -> bool {
-    let active = |value: Option<&Any>| value.is_some_and(|value| *value != Any::Null);
-    data.rows.iter().any(|row| {
-        active(row.tr_pr.get(TR_INS))
-            || active(row.tr_pr.get(TR_DEL))
-            || (row.cells.iter()).any(|cell| active(cell.tc_pr.get("cellMarker")))
-    })
+    let pending = |properties: &HashMap<String, Any>, keys: &[&str]| {
+        keys.iter().any(|key| match properties.get(*key) {
+            None | Some(Any::Null) => false,
+            Some(Any::Array(changes)) => !changes.is_empty(),
+            Some(_) => true,
+        })
+    };
+    pending(&data.tbl_pr, &["tblPrChange"])
+        || data.rows.iter().any(|row| {
+            pending(&row.tr_pr, &[TR_INS, TR_DEL, "trPrChange"])
+                || (row.cells.iter())
+                    .any(|cell| pending(&cell.tc_pr, &["cellMarker", "tcPrChange"]))
+        })
+}
+
+/// The blocks that `block` stands in place of.
+fn replaced_blocks<T: ReadTxn>(txn: &T, block: &MapRef) -> Vec<Any> {
+    match block.get(txn, REPLACED_BLOCKS) {
+        Some(Out::Any(Any::Array(blocks))) => blocks.to_vec(),
+        _ => Vec::new(),
+    }
 }
 
 /// Takes the bookmarks off a paragraph mark, and its identity, which the new paragraph gets anew.
@@ -322,7 +343,7 @@ fn take_bookmarks(mark: &mut StoryChunk) -> Vec<HashMap<String, Any>> {
                     _ => None,
                 }));
             }
-            key != BOOKMARKS && !is_identity_key(key)
+            key != BOOKMARKS && key != REPLACED_BLOCKS && !is_identity_key(key)
         });
     }
     bookmarks
@@ -437,7 +458,7 @@ impl EditingDoc {
             emptied: Vec::new(),
             depth: 0,
         };
-        let paragraphs = unrolling.table(&txn, &table)?;
+        let mut paragraphs = unrolling.table(&txn, &table)?;
         let emptied = unrolling.emptied;
         let stories: HashSet<&str> = emptied.iter().map(String::as_str).collect();
         if holds_raw_marks(&txn, &stories)
@@ -448,6 +469,15 @@ impl EditingDoc {
         }
         let offsets = emptied.iter().map(|story| (story.clone(), 0)).collect();
         let comments = merged_comments(&txn, &offsets)?;
+        let mut replaced = replaced_blocks(&txn, &table);
+        let id = emptied.first().and_then(|cell| cell.rsplit_once(":r"));
+        replaced.extend(id.map(|(table, _)| Any::from(table)));
+        let replaced = to_any_array(replaced);
+        for paragraph in &mut paragraphs {
+            if let StoryInsert::Embed(entries) = &mut paragraph.mark.chunk.insert {
+                entries.push((REPLACED_BLOCKS.to_owned(), replaced.clone()));
+            }
+        }
 
         let len = parent.len(&txn);
         let (new_para_ids, moves) = self.place(&mut txn, &parent, offset, paragraphs);
@@ -463,7 +493,7 @@ impl EditingDoc {
     }
 
     /// Whether the source of the cells `stories` holds content they do not: XML between their
-    /// paragraphs, bookmarks between the cells, or text in a cell that a vertical merge hides.
+    /// paragraphs, bookmarks between the cells, or anything in a cell that a vertical merge hides.
     fn source_holds_more(&self, stories: &HashSet<&str>) -> bool {
         let Some(source) = self.source_metadata() else {
             return false;
@@ -473,7 +503,7 @@ impl EditingDoc {
             let mut cells = table.rows.iter().flat_map(|row| &row.cells);
             cells.any(|cell| match &cell.story {
                 Some(story) => !hidden && stories.contains(story.as_str()),
-                None => hidden && cell.content,
+                None => hidden && (cell.content || cell.hides),
             })
         };
         stories
@@ -623,7 +653,7 @@ mod tests {
         assert_eq!(Separator::parse("paragraph"), Some(Separator::Paragraph));
         assert_eq!(Separator::parse("tab"), Some(Separator::Character('\t')));
         assert_eq!(Separator::parse(";"), Some(Separator::Character(';')));
-        for name in ["", ";;", "\n", "\u{0}"] {
+        for name in ["", ";;", "\n", "\u{0}", "\u{fffe}", "\u{ffff}"] {
             assert_eq!(Separator::parse(name), None);
         }
     }
@@ -770,11 +800,19 @@ mod tests {
                 refuses(&doc, ";", "unsupported-content");
             }
         }
-        let hidden = tbl(&[
-            tc(r#"<w:vMerge w:val="restart"/>"#, &p("a")) + &tc("", &p("b")),
-            tc("<w:vMerge/>", &p("hidden")) + &tc("", &p("c")),
-        ]);
-        refuses(&doc(&(hidden + &p("End"))), ";", "unsupported-content");
+        for hidden in [
+            "<w:r><w:t>hidden</w:t></w:r>",
+            r#"<w:r><w:footnoteReference w:id="2"/></w:r>"#,
+            r#"<w:bookmarkStart w:id="4" w:name="b"/><w:bookmarkEnd w:id="4"/>"#,
+        ] {
+            let hidden = tbl(&[
+                tc(r#"<w:vMerge w:val="restart"/>"#, &p("a")) + &tc("", &p("b")),
+                tc("<w:vMerge/>", &format!("<w:p>{hidden}</w:p>")) + &tc("", &p("c")),
+            ]);
+            let doc = doc(&(hidden + &p("End")));
+            refuses(&doc, ";", "unsupported-content");
+            refuses(&doc, "paragraph", "unsupported-content");
+        }
         let marks = [
             r#"<w:bookmarkStart w:id="1" w:name="x"/>"#,
             r#"<w:bookmarkEnd w:id="1"/>"#,
@@ -796,6 +834,28 @@ mod tests {
         doc.insert_row(&ctx, &CellLoc::new("body", 0, 0, 0), true)
             .unwrap();
         refuses(&doc, "paragraph", "pending-revisions");
+    }
+
+    #[test]
+    fn a_pending_property_change_is_refused() {
+        let by = r#"w:id="9" w:author="Ada" w:date="2026-07-14T10:00:00Z""#;
+        let cell = format!("<w:tcPrChange {by}><w:tcPr><w:noWrap/></w:tcPr></w:tcPrChange>");
+        let row = format!(
+            "<w:trPr><w:trPrChange {by}><w:trPr><w:cantSplit/></w:trPr></w:trPrChange></w:trPr>"
+        );
+        let table = format!(
+            r#"<w:tblPr><w:tblPrChange {by}><w:tblPr><w:jc w:val="center"/></w:tblPr></w:tblPrChange></w:tblPr>"#
+        );
+        let plain = tbl(&[tc("", &p("a")) + &tc("", &p("b"))]);
+        for changed in [
+            tbl(&[tc(&cell, &p("a")) + &tc("", &p("b"))]),
+            plain.replace("<w:tr>", &format!("<w:tr>{row}")),
+            plain.replace("<w:tblGrid>", &format!("{table}<w:tblGrid>")),
+        ] {
+            let doc = doc(&(changed + &p("End")));
+            refuses(&doc, "paragraph", "pending-revisions");
+            refuses(&doc, ";", "pending-revisions");
+        }
     }
 
     #[test]
