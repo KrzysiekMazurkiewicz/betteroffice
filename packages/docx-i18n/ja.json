@@ -370,6 +370,16 @@
       "allowRowBreak": "行の途中で改ページする",
       "columnWidth": "列の幅"
     },
+    "tableConversion": {
+      "toText": "表を文字列に変換",
+      "separator": "区切り記号",
+      "paragraph": "段落記号",
+      "tab": "タブ",
+      "semicolon": "セミコロン",
+      "other": "その他の文字",
+      "character": "文字",
+      "nestedTables": "セル内の表も変換する"
+    },
     "tableSort": {
       "title": "表の並べ替え",
       "sortBy": "最優先されるキー",
@@ -733,6 +743,7 @@
     "distributeRows": "行の高さを均等にする",
     "distributeColumns": "列の幅を均等にする",
     "autoFit": "内容に合わせて自動調整",
+    "convertToText": "文字列に変換…",
     "tableProperties": "表のプロパティ…",
     "tableAlignment": "表の配置",
     "alignTableLeft": "表を左揃え",
@@ -923,6 +934,8 @@
       "lastColumn": "表には少なくとも 1 列必要です。",
       "mergedCells": "表に結合されたセルがあります。先に分割してください。",
       "pendingRevisions": "表に変更履歴があります。先に承諾または元に戻してください。",
+      "tableContentNotKept": "後ろに段落がないコンテンツ コントロールなど、文字列として残せない内容が表に含まれています。",
+      "listItemNotKept": "リスト項目の番号または行頭文字が失われます。区切り記号に段落記号を選択してください。",
       "tooFewRows": "並べ替えるには、見出し以外に 2 行以上必要です。",
       "rangeAcrossRows": "ブックマーク、コメント、フィールド、または編集許可が複数の行にまたがっています。",
       "notANumber": "数値として読み取れない値があります。",

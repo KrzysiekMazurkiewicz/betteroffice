@@ -370,6 +370,16 @@
       "allowRowBreak": "Rij over pagina's verdelen toestaan",
       "columnWidth": "Kolombreedte"
     },
+    "tableConversion": {
+      "toText": "Tabel naar tekst converteren",
+      "separator": "Scheidingsteken",
+      "paragraph": "Alineamarkering",
+      "tab": "Tab",
+      "semicolon": "Puntkomma",
+      "other": "Ander teken",
+      "character": "Teken",
+      "nestedTables": "Ook tabellen in cellen converteren"
+    },
     "tableSort": {
       "title": "Tabel sorteren",
       "sortBy": "Sorteren op",
@@ -733,6 +743,7 @@
     "distributeRows": "Rijen gelijkmatig verdelen",
     "distributeColumns": "Kolommen gelijkmatig verdelen",
     "autoFit": "Automatisch aanpassen aan inhoud",
+    "convertToText": "Converteren naar tekst…",
     "tableProperties": "Tabeleigenschappen…",
     "tableAlignment": "Tabeluitlijning",
     "alignTableLeft": "Tabel links uitlijnen",
@@ -923,6 +934,8 @@
       "lastColumn": "Een tabel heeft ten minste één kolom nodig.",
       "mergedCells": "De tabel bevat samengevoegde cellen. Splits deze eerst.",
       "pendingRevisions": "De tabel bevat bijgehouden wijzigingen. Accepteer of weiger deze eerst.",
+      "tableContentNotKept": "De tabel bevat iets dat niet als tekst kan worden behouden, zoals een inhoudsbesturingselement zonder alinea erna.",
+      "listItemNotKept": "Een lijstitem zou zijn nummer of opsommingsteken verliezen. Kies de alineamarkering als scheidingsteken.",
       "tooFewRows": "Om te sorteren zijn naast de koprij minstens twee rijen nodig.",
       "rangeAcrossRows": "Een bladwijzer, opmerking, veld of bewerkingsmachtiging beslaat meerdere rijen.",
       "notANumber": "Sommige waarden kunnen niet als getal worden gelezen.",

@@ -127,6 +127,7 @@ interface Options extends Pick<DocxEditorProps, 'i18n' | 'theme' | 'mode' | 'rea
   /** The worker refused a break that would move the end of a section. */
   onSectionEndRefused?(): void;
   openTableSort?(): void;
+  openTableToText?(): void;
 }
 
 const resetMissingPackReportKey = Symbol.for('betteroffice.docx.reset-missing-pack-report');
@@ -271,7 +272,8 @@ export function createPeerlessShellController(initial: Options) {
         'borderAll', 'borderOutside', 'borderInside', 'borderNone', 'borderTop', 'borderBottom', 'borderLeft', 'borderRight',
         'borderDiagonalDown', 'borderDiagonalUp', 'borderColor', 'borderWidth', 'cellBorder', 'applyTableStyle', 'tableProperties', 'openTableProperties',
         'rowHeight', 'rowCantSplit', 'distributeRows', 'columnWidth', 'distributeColumns', 'toggleHeaderRow', 'cellTextDirection',
-        'sortTable', 'openTableSort']),
+        'sortTable', 'openTableSort',
+        'convertToText', 'openConvertToText']),
       canUndo: view?.editState?.canUndo ?? false, canRedo: view?.editState?.canRedo ?? false,
       selection: toolbar ? { context: toolbar, fontFamily: toolbar.fontFamily ?? (caret ? view?.editState?.effectiveFormatting?.fontFamily
           ?? (paragraphText?.fontFamily ? null : defaultText?.fontFamily) : null) ?? null,
@@ -786,6 +788,14 @@ export function createPeerlessShellController(initial: Options) {
           case 'openTableSort':
             if (!options.openTableSort) break;
             options.openTableSort();
+            return { ok: true, status: 'opened' };
+          case 'convertToText': {
+            const { separator, nestedTables } = args as Extract<DocxCommandArgs['tableAction'], { type: 'convertToText' }>;
+            return submit({ kind: 'convertTableToText', payload: { separator, ...(nestedTables === undefined ? {} : { nestedTables }) } });
+          }
+          case 'openConvertToText':
+            if (!options.openTableToText) break;
+            options.openTableToText();
             return { ok: true, status: 'opened' };
           default: break;
         }

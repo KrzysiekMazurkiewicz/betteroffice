@@ -209,6 +209,7 @@ const WRAP_OPTIONS: readonly { wrap: ImageLayoutTarget; labelKey: TranslationKey
 const NAMED_TABLE_ACTIONS: readonly string[] = [
   'rowHeight', 'rowCantSplit', 'distributeRows', 'columnWidth', 'distributeColumns', 'autoFitContents',
   'cellMargins', 'cellVerticalAlign', 'toggleNoWrap', 'sortTable', 'openTableSort',
+  'convertToText', 'openConvertToText',
 ];
 
 const SUPPORTED_TABLE_OBJECT_ACTIONS: ReadonlySet<string> = new Set([
@@ -460,6 +461,12 @@ function validTableAction(value: unknown): boolean {
       return typeof value.cantSplit === 'boolean';
     case 'columnWidth':
       return finite(value.width) && value.width > 0;
+    case 'convertToText':
+      return (
+        typeof value.separator === 'string' &&
+        /^(?:paragraph|tab|[^\p{Cc}\p{Cs}])$/u.test(value.separator) &&
+        [undefined, true, false].includes(value.nestedTables as boolean | undefined)
+      );
     case 'applyTableStyle':
       return nonEmpty(value.styleId);
     default:

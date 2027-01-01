@@ -8300,6 +8300,20 @@ fn has_content(value: &Value) -> bool {
     }
 }
 
+/// Whether bookmark boundaries stand between the rows or cells of `table`.
+fn has_boundary_bookmarks(table: &Value) -> bool {
+    let marked = |value: &Value| {
+        ["leadingBookmarks", "trailingBookmarks"]
+            .iter()
+            .any(|key| !array(field(Some(value), key)).is_empty())
+    };
+    let rows = array(field(Some(table), "rows"));
+    marked(table)
+        || rows
+            .iter()
+            .any(|row| marked(row) || array(field(Some(row), "cells")).iter().any(marked))
+}
+
 /// Where each source cell of `table` sits on its grid, with the cell story seeding made for it.
 fn table_layout(table: &Value, story_id: &str, table_index: usize) -> TableLayout {
     let sources = source_cells(table);
@@ -8353,7 +8367,11 @@ fn table_layout(table: &Value, story_id: &str, table_index: usize) -> TableLayou
             }
         })
         .collect();
-    TableLayout { grid_columns, rows }
+    TableLayout {
+        grid_columns,
+        rows,
+        bookmarks: has_boundary_bookmarks(table),
+    }
 }
 
 pub(crate) fn validate_peer_blocks(blocks: &[Value]) -> Result<(), String> {
