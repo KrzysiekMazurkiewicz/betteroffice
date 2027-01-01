@@ -1609,6 +1609,7 @@ const rows: Row<Docx>[] = [
   { method: 'unzip_docx', call: ({ engine }) => engine.unzip_docx(fixture) },
   { method: 'rezip_docx', call: ({ engine }) => new ZipReturn(engine.rezip_docx(fixtureEntries)) },
   { method: 'sanitizeOoxml', call: ({ engine }) => new ZipReturn(engine.sanitizeOoxml(fixture, 'docx')) },
+  { method: 'builtinTableStyles', call: ({ engine }) => engine.builtinTableStyles() },
   { method: 'paragraphPatchWriterVersion', call: ({ engine }) => engine.paragraphPatchWriterVersion() },
   { method: 'skippedEffectKinds', call: ({ engine }) => engine.skippedEffectKinds() },
   // No EditSession save exists, so the save goes through a host and the replica's own reads are compared too.

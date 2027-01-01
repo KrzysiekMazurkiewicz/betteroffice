@@ -6,6 +6,8 @@ import { cellSelectionContainsCaret } from './cellSelectionFormatting';
 import { readCellSelection, resolveLiveCell } from './residentCommandTableSelection';
 import { leadingHeaderRows, selectedTableRows, tableAnchors, type TablePayload } from './storyPlainText';
 import type { CellMargins } from '../types/formatting';
+import { tableLookFlags } from './tableParagraphFormatting';
+import type { TableLook } from '../types/formatting';
 import type {
   DocxCellMargins,
   DocxCommandSelection,
@@ -199,7 +201,9 @@ function tableContext(engine: DocxWorkerCommandEngine, story: string): DocxComma
     ...(cantSplit === undefined ? {} : { rowCantSplit: cantSplit }),
     ...(typeof columnWidth === 'number' && columnWidth > 0 ? { columnWidth } : {}),
     ...(cellBorderColor ? { cellBorderColor } : {}),
-    ...(typeof properties?.backgroundColor === 'string'
+    tableStyleId: typeof payload.tblPr?.styleId === 'string' ? payload.tblPr.styleId : null,
+    tableLook: tableLookFlags((payload.tblPr?.look ?? undefined) as TableLook | undefined),
+    ...(typeof properties?.backgroundColor === 'string' && properties.backgroundColor !== 'auto'
       ? { cellBackgroundColor: properties.backgroundColor.replace(/^#/, '') } : {}),
     cellMargins,
     cellNoWrap: properties?.noWrap === true || (ownNoWrap !== false && engine.styleNoWrap(focused)),

@@ -18,6 +18,7 @@ import {
 } from '../../commands/createDocxCommandStore';
 import { isPluginCommandId } from '../../commands/descriptors';
 import { sortAtCursor, sortRefusal } from '../../commands/tableSort';
+import { TABLE_STYLE_OPTIONS, changesTableStyle, tableStyleLabel, tableStyleRefusal } from '../../commands/tableStyles';
 import { storeAriaShortcut, storeShortcutLabel } from '../../commands/shortcuts';
 import {
   useDocxChrome,
@@ -56,6 +57,7 @@ import { TableBorderWidthPicker } from '../ui/TableBorderWidthPicker';
 import { TableCellFillPicker } from '../ui/TableCellFillPicker';
 import { TableGridInline } from '../ui/TableGridInline';
 import { TableMoreDropdown } from '../ui/TableMoreDropdown';
+import { TableStylePreview } from '../ui/TableStylePreview';
 import { ZoomControl } from '../ui/ZoomControl';
 import { useFixedDropdown } from '../../hooks/useFixedDropdown';
 import { Button } from '../ui/Button';
@@ -551,6 +553,7 @@ const TABLE_OPTIONS: readonly { action: DocxTableAction; labelKey: TranslationKe
 async function runTableAction(store: DocxCommandStore, t: TFunction, action: DocxTableAction) {
   const result = await store.execute('tableAction', action);
   if (!result.ok && typeof action === 'object' && action.type === 'sortTable') toast(sortRefusal(result.failure, t));
+  if (!result.ok && changesTableStyle(action)) toast(tableStyleRefusal(result.failure, t));
   return result;
 }
 
@@ -582,6 +585,7 @@ function tableSubmenu(store: DocxCommandStore, t: TFunction, tools: OverflowTool
   });
   const value = state.value ?? null;
   const diagonals = value?.cellDiagonals;
+  const look = value?.tableLook;
   const gridlines = store.getState('tableGridlines');
   return {
     kind: 'submenu',
@@ -666,6 +670,16 @@ function tableSubmenu(store: DocxCommandStore, t: TFunction, tools: OverflowTool
       item(sortAtCursor(value, 'ascending'), t('table.sort.ascending')),
       item(sortAtCursor(value, 'descending'), t('table.sort.descending')),
       item({ type: 'openTableSort' }, t('table.sort.more')),
+      ...(look && value?.tableStyles?.length ? [submenu('styles', t('table.styles.title'), [
+        ...value.tableStyles.map(({ styleId, name, regions }): OverflowMenuEntry => ({
+          ...item({ type: 'applyTableStyle', styleId }, tableStyleLabel(name, t), value.tableStyleId === styleId),
+          icon: <TableStylePreview regions={regions} look={look} />,
+        } as OverflowMenuEntry)),
+        { kind: 'separator', id: 'tableAction-separator-clearStyle' },
+        item({ type: 'applyTableStyle', styleId: null }, t('table.styles.clear')),
+      ])] : []),
+      ...(look ? [submenu('styleOptions', t('table.styleOptions.title'), TABLE_STYLE_OPTIONS.flat().map(({ part, on, labelKey }) =>
+        item({ type: 'tableProperties', props: { look: { [part]: !look[part] } } }, t(labelKey), look[part] === on, false)))] : []),
       { kind: 'separator', id: 'tableAction-separator-options' },
       ...TABLE_OPTIONS.map((entry) =>
         typeof entry.action === 'object' && entry.action.type === 'toggleNoWrap'
@@ -1290,6 +1304,7 @@ function CommandTableControls() {
         tableContext={{
           isInTable: state.enabled,
           sort: value,
+          styles: value,
           table: value?.justification ? { attrs: { justification: value.justification } } : undefined,
           cellNoWrap: value?.cellNoWrap,
           cellVerticalAlign: value?.cellVerticalAlign,

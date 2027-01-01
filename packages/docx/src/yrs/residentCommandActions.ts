@@ -3,6 +3,7 @@ import { isEngineTrap } from '../../../../shared/office-session/trap';
 import { applyCommandBatch, commandBatchRequest } from './residentCommandBatches';
 import { isTableUnavailableRefusal } from './tableUnavailable';
 import { isCellHasNoStoryRefusal } from './cellRefusal';
+import { isUnknownTableStyleRefusal } from './tableStyleOptions';
 import { createProposalRegistry } from './proposals';
 import { applyReviewCommand, grantedHostProposal, preflightReviewCommand, reviewCommandKeys, type ReviewCommand } from './residentReviewCommands';
 import { applyListToggle } from './listCommands';
@@ -297,6 +298,10 @@ function validTablePatch(value: unknown): boolean {
     indent: nullable((entry) => Number.isSafeInteger(entry) && Math.abs(entry as number) <= MAX_TABLE_TWIPS),
     caption: nullable(string),
     description: nullable(string),
+    styleId: nullable((entry) => string(entry) && entry !== ''),
+    look: (look) => object(look) && Object.keys(look).length > 0 && fields(look, {
+      firstRow: boolean, lastRow: boolean, firstColumn: boolean, lastColumn: boolean, noHBand: boolean, noVBand: boolean,
+    }),
   });
 }
 
@@ -1433,7 +1438,7 @@ export function applyDocxCommand(
     // into a table cell that has no story, before it writes anything; no command writes before its
     // first table operation (TABLE-COMMANDS.md).
     const reason = isTableUnavailableRefusal(error) ? 'table-unavailable' : engine.proposalEngine.version() !== version ? null
-      : isLockedContentRefusal(error) ? 'locked-target' : isCellHasNoStoryRefusal(error) ? 'unsupported' : null;
+      : isLockedContentRefusal(error) ? 'locked-target' : isCellHasNoStoryRefusal(error) ? 'unsupported' : isUnknownTableStyleRefusal(error) ? 'unknown-table-style' : null;
     if (!reason) throw error;
     const corrected = state.selection ? readCommandSelection(engine, state) : null;
     return { status: 'refused', reason, selection: corrected?.ok ? corrected.selection : null,
