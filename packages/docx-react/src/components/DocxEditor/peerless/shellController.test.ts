@@ -1029,7 +1029,7 @@ test('diagonal border actions draw a missing line and remove a drawn one', async
 });
 
 test('table border actions submit hybrid presets and pen state', async () => {
-  const { controller, submit, viewStore } = tableFixture();
+  const { controller, submit, viewStore, read } = tableFixture();
   const pen = { style: 'single', size: 4, color: { rgb: '000000' } };
   const all = (border: typeof pen) => ({ top: border, bottom: border, left: border, right: border, insideH: border, insideV: border });
   const none = { style: 'none', size: 0, color: { rgb: '000000' } };

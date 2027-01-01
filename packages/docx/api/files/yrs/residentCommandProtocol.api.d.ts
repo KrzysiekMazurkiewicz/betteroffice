@@ -71,7 +71,10 @@ export interface DocxTablePatch {
     /** Title and description for screen readers. */
     caption?: string | null;
     description?: string | null;
-    /** A style of the document or a built-in one of Word; `null` leaves the table without a style. */
+    /**
+     * A style of the document or a built-in one of Word; `null` leaves the table without a style. A shared document
+     * refuses this and `look` with `unsupported-collaboration`: a row added at the same time would be lost.
+     */
     styleId?: string | null;
     look?: Partial<DocxTableLook>;
 }
