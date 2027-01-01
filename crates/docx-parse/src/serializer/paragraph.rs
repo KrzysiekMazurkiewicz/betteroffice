@@ -219,17 +219,9 @@ fn needs_comment_reference(paragraph: &Paragraph, content: &ParagraphContent) ->
     marker.node_type == "commentRangeEnd"
         && !paragraph.content.iter().any(|content| match content {
             ParagraphContent::Inline(node) => has_comment_reference(node, marker.id),
-            ParagraphContent::Tracked(change) => change.content.iter().any(|node| {
-                (matches!(
-                    node,
-                    InlineNode::Run(_)
-                        | InlineNode::Hyperlink(_)
-                        | InlineNode::SimpleField(_)
-                        | InlineNode::ComplexField(_)
-                        | InlineNode::InlineSdt(_)
-                ) || node.has_tracked_control(false, true))
-                    && has_comment_reference(node, marker.id)
-            }),
+            ParagraphContent::Tracked(change) => {
+                (change.content.iter()).any(|node| has_comment_reference(node, marker.id))
+            }
             _ => false,
         })
 }
@@ -1530,7 +1522,7 @@ fn serialize_tracked_change(
                     context.deletion = false;
                     result?
                 }
-                InlineNode::Tracked(_) if item.has_tracked_control(false, true) => {
+                InlineNode::Math(_) | InlineNode::Tracked(_) => {
                     serialize_inline_node(item, context)?
                 }
                 _ => return Ok(()),
