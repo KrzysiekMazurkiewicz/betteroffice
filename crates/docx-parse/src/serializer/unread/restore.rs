@@ -672,12 +672,20 @@ impl<'t, 'a> Line<'t, 'a> {
             .find(|&at| self.pieces[at].width > 0)
     }
 
-    /// The characters and objects of `units` as the paragraph writes them.
+    /// The characters and objects of `units` as the paragraph writes them, a formula without its
+    /// start tag: the names that one declares need not be those of the source.
     pub(in crate::serializer) fn shown(&self, units: Range<u32>) -> impl Iterator<Item = &'a str> {
         let pieces = self.pieces.iter().zip(&self.starts);
         pieces
             .filter(move |(piece, start)| piece.width > 0 && units.contains(start))
-            .map(|(piece, _)| &self.paragraph.xml[piece.span.clone()])
+            .map(|(piece, _)| {
+                let tag = self.paragraph.elements[piece.element].tag;
+                let start = match tag.name.starts_with("m:oMath") {
+                    true => tag.range.end,
+                    false => piece.span.start,
+                };
+                &self.paragraph.xml[start..piece.span.end]
+            })
     }
 
     /// The place behind everything the paragraph holds.
@@ -1066,10 +1074,10 @@ impl<'t, 'a> Paragraph<'t, 'a> {
     /// formula or a change inside a change, and a change inside a link, each with the changes and
     /// links that hold nothing else. Of a field whose beginning stands in a change, each run of
     /// marks or code. `None` where a mark that stands in no change has no field in this paragraph.
-    /// A document one person has open reads `fields` that lie in one change whole, a change inside a
-    /// link that stands in none, and the formulas of a link. What lies in `tags` the model does not
-    /// read, such as smart tags, is told only when asked for. Ruby text, emoji and the controls of a
-    /// link are not told beside a `passage`.
+    /// A document one person has open reads `fields` that lie in one change whole, the formulas, and
+    /// a change inside another or inside a link that stands in none. What lies in `tags` the model
+    /// does not read, such as smart tags, is told only when asked for. Ruby text, emoji and the
+    /// controls of a link are not told beside a `passage`.
     fn left_out(&self, fields: bool, tags: bool, passage: bool) -> Option<Vec<Gone>> {
         let hosts = |at: usize| match tags {
             true => self.read_hosts(at),
@@ -1090,6 +1098,9 @@ impl<'t, 'a> Paragraph<'t, 'a> {
                 let mut around = hosts.iter().flatten();
                 around.any(|&host| names.contains(&self.name(host)))
             };
+            let mut around = hosts.iter().flatten().map(|&host| self.name(host));
+            let link_in_change = around.any(|name| CHANGES.contains(&name))
+                && around.any(|name| name == "w:hyperlink");
             let gone = match element.tag.name {
                 "w:r" => match self.marks(at).next() {
                     Some("begin") if !in_change || fields => {
@@ -1128,14 +1139,11 @@ impl<'t, 'a> Paragraph<'t, 'a> {
                     self.gone(element.span.clone())?
                 }
                 "w:fldSimple" if in_change && !fields => self.gone(element.span.clone())?,
-                name if in_change && name.starts_with("m:oMath") => {
-                    if fields && within(&["w:hyperlink"]) {
-                        continue;
-                    }
+                name if in_change && !fields && name.starts_with("m:oMath") => {
                     self.gone(element.span.clone())?
                 }
                 name if host.is_some() && CHANGES.contains(&name) => {
-                    let read = fields && !within(&CHANGES);
+                    let read = fields && !link_in_change;
                     if read || in_change && self.xml[element.span.clone()].contains("<w:sdt") {
                         continue;
                     }
