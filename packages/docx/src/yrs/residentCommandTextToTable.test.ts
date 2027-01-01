@@ -159,7 +159,8 @@ test('a bookmark that starts or ends between the paragraphs is refused, and kept
       const record = { full: false };
       for (const text of texts) {
         const index = both.engine.paragraphs('body').findIndex((entry) => entry.text === text);
-        select(both, index, index, 3);
+        // A table before the paragraph counts in its offsets.
+        select(both, index, index, both.engine.geometryReader.paragraphSpans('body')[index]!.length);
         expect(convert(both, { separator: ';' }).status).toBe('applied');
         assertBookmarkInvariant(bytes, await save(both, bytes, record));
       }
