@@ -895,9 +895,7 @@ mod tests {
             r#"<w:tblPr><w:tblPrChange {by}><w:tblPr><w:jc w:val="center"/></w:tblPr></w:tblPrChange></w:tblPr>"#
         );
         let plain = tbl(&[tc("", &p("a")) + &tc("", &p("b"))]);
-        let grid = format!(
-            r#"<w:tblGridChange w:id="9"><w:tblGrid><w:gridCol w:w="1500"/></w:tblGrid></w:tblGridChange></w:tblGrid>"#
-        );
+        let grid = r#"<w:tblGridChange w:id="9"><w:tblGrid><w:gridCol w:w="1500"/></w:tblGrid></w:tblGridChange></w:tblGrid>"#;
         let exceptions = format!(
             "<w:tblPrEx><w:tblPrExChange {by}><w:tblPrEx><w:jc w:val=\"center\"/></w:tblPrEx></w:tblPrExChange></w:tblPrEx>"
         );
@@ -905,13 +903,13 @@ mod tests {
             tc(r#"<w:vMerge w:val="restart"/>"#, &p("a")) + &tc("", &p("b")),
             tc(&format!("<w:vMerge/>{cell}"), "<w:p/>") + &tc("", &p("c")),
         ]);
-        let nested = plain.replace("</w:tblGrid>", &grid) + &p("z");
+        let nested = plain.replace("</w:tblGrid>", grid) + &p("z");
         let nested = tbl(&[tc("", &nested) + &tc("", &p("b"))]);
         let kept = doc(&(nested.clone() + &p("End")));
         let error = convert(&kept, "paragraph", false).unwrap_err().to_string();
         assert!(error.ends_with("pending-revisions"), "{error}");
         for changed in [
-            plain.replace("</w:tblGrid>", &grid),
+            plain.replace("</w:tblGrid>", grid),
             plain.replace("<w:tr>", &format!("<w:tr>{exceptions}")),
             nested.clone(),
             hidden,
