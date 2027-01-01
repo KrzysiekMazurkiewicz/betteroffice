@@ -270,7 +270,7 @@ function parseExpression(tokens: string[]): Evaluate {
       // Word starts beside the formula, looks for the first number, and stops at the first empty
       // cell or text after it.
       list: (scope) => {
-        const values: number[] = [];
+        const values: Exact[] = [];
         for (const entry of scope.side(side)) {
           const value = scope.number(entry);
           if (value !== null) values.push(value);
