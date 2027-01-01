@@ -582,6 +582,9 @@ impl StoryParser<'_, '_> {
             property_changes: parse_table_property_changes(properties, formatting.as_ref()),
             formatting,
             column_widths: parse_table_grid(element.child("w", "tblGrid")),
+            grid_change: (element.child("w", "tblGrid"))
+                .and_then(|grid| grid.child("w", "tblGridChange"))
+                .and_then(kept_properties),
             rows: Vec::new(),
             trailing_bookmarks: None,
         };
@@ -610,11 +613,10 @@ impl StoryParser<'_, '_> {
         let properties = element.child("w", "trPr");
         let mut formatting = parse_document_table_row_properties(properties);
         let property_changes = parse_table_row_property_changes(properties, formatting.as_ref());
-        if let Some(margins) = crate::table::parse_cell_margins(
-            element
-                .child("w", "tblPrEx")
-                .and_then(|pr| pr.child("w", "tblCellMar")),
-        ) {
+        let exceptions = element.child("w", "tblPrEx");
+        if let Some(margins) =
+            crate::table::parse_cell_margins(exceptions.and_then(|pr| pr.child("w", "tblCellMar")))
+        {
             formatting.get_or_insert_with(Default::default).cell_margins = Some(margins);
         }
         if let Some(formatting) = formatting
@@ -636,6 +638,12 @@ impl StoryParser<'_, '_> {
                     })
                     .collect()
             }),
+            property_exceptions: exceptions
+                .filter(|pr| {
+                    pr.child_elements()
+                        .any(|child| !child.matches_name("w", "tblCellMar"))
+                })
+                .and_then(kept_properties),
             property_changes,
             structural_change: parse_table_row_structural_change(properties),
             structural_deletion: properties
@@ -1269,6 +1277,16 @@ pub(crate) fn bookmark_source(element: &XmlElement) -> String {
         .clone()
         .or_else(|| element.bookmark_xml.clone())
         .unwrap_or_else(|| element.to_raw_inline_xml())
+}
+
+/// The source XML of table properties the model does not read, whose prefixes every story part
+/// declares.
+fn kept_properties(element: &XmlElement) -> Option<String> {
+    let xml = element.to_raw_inline_xml();
+    let known = crate::serializer::splice::required_prefixes(&xml)?
+        .into_iter()
+        .all(crate::serializer::parts::is_story_root_prefix);
+    known.then_some(xml)
 }
 
 fn take_bookmarks(pending: &mut Vec<String>) -> Option<Vec<String>> {
