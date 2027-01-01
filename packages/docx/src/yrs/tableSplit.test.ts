@@ -244,7 +244,7 @@ test('the cell that continues a split merge keeps the paragraph format of the fi
   expect(split(arm, 'D').status).toBe('applied');
   const payload = arm.engine.tablePayload('body', 1) as unknown as TablePayload;
   const { story } = tableAnchors(payload).anchors[0]!;
-  const [{ paraId }] = arm.engine.paragraphs(story) as [{ paraId: string }];
+  const { paraId } = arm.engine.paragraphs(story)[0]!;
   execute(arm, command(arm, 'select', { selection: selection(paraId, 0, 0, story) }));
   expect(execute(arm, command(arm, 'insertText', { text: 'Typed' })).status).toBe('applied');
   const saved = await save(arm);
