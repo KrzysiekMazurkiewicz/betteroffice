@@ -163,6 +163,7 @@ function tableContext(engine: DocxWorkerCommandEngine, story: string): DocxComma
     hasMultiCellSelection: multiCell,
     ...(multiCell && selected ? { cells: { anchor: { ...selected.anchor }, head: { ...selected.head } } } : {}),
     canSplitCell: true,
+    headerRow: engine.tableHasHeaderRow({ story: focused.story, tableIndex: focused.tableIndex }),
     ...(headerRows ? { headerRows } : {}),
     selectedRows: selectedTableRows(anchors, sameTable && selected ? selected : { anchor: focused, head: focused }),
     rowSpan: focusedCell.rowspan, columnSpan: focusedCell.colspan,

@@ -60,6 +60,8 @@ export interface TableContextInfo {
   selectedRows?: { first: number; last: number };
   rowSpan?: number;
   columnSpan?: number;
+  headerRow?: boolean;
+  cells?: { anchor: { row: number }; head: { row: number } };
   rowHeight?: DocxTableValue['rowHeight'];
   rowCantSplit?: boolean;
   columnWidth?: number;

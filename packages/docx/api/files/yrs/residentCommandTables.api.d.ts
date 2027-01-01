@@ -25,6 +25,8 @@ export interface DocxTableCommandTarget {
     near: YrsLoc | null;
     /** Grid widths that fit the content, none when the table already has them, `null` until the document is laid out. */
     fittedColumns?: number[] | null;
+    /** Current row indexes in their sorted order. */
+    order?: number[];
 }
 export declare function isTableCommandKind(kind: string): kind is TableCommandKind;
 /** @internal The table the selection is in, and the cells selected there. */
