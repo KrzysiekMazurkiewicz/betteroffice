@@ -53,6 +53,8 @@ export interface CommandArm {
 
 export interface OpenedCommandArm extends CommandArm {
   resident: ResidentEngineSession;
+  /** The package opened. */
+  bytes: Uint8Array;
   /** The host metadata JSON opening the package returned, which a save of it takes. */
   hostJson?: string;
   /** The package opened. */
