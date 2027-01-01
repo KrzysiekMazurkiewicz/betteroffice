@@ -38,6 +38,13 @@ export interface DocxStoredMarks {
     clear: boolean;
     delta: YrsInlineFormatDelta;
 }
+/** Cell margins in twips. */
+export interface DocxCellMargins {
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
+}
 /** A row height in twips, or `auto` for the height its content needs. */
 export type DocxRowHeight = 'auto' | {
     atLeast: number;
@@ -64,6 +71,10 @@ export interface DocxTableColumnPatch {
 export interface DocxTableCellPatch {
     /** Turns the text to read upwards (`btLr`), downwards (`tbRl`) or horizontally (`null`). */
     textDirection?: 'btLr' | 'tbRl' | null;
+    /** A side left out keeps its margin. */
+    margins?: Partial<DocxCellMargins>;
+    noWrap?: boolean;
+    verticalAlign?: 'top' | 'center' | 'bottom';
 }
 export interface DocxCommandTableContext {
     story: string;
@@ -94,6 +105,12 @@ export interface DocxCommandTableContext {
     columnWidth?: number;
     cellBorderColor?: ColorValue;
     cellBackgroundColor?: string;
+    /** Margins of the cell holding the caret; a side left out follows the table style. */
+    cellMargins?: Partial<DocxCellMargins>;
+    /** Whether the text of the cell holding the caret stays on one line. */
+    cellNoWrap?: boolean;
+    /** Set only when the cell holding the caret has its own vertical alignment. */
+    cellVerticalAlign?: 'top' | 'center' | 'bottom';
     /** The cell's `w:textDirection`, when it has one. */
     cellTextDirection?: string;
     /** Which diagonals the cell holding the caret draws: `down` from its top left corner, `up` from its bottom left. */

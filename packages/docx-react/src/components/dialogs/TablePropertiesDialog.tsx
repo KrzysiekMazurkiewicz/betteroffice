@@ -5,6 +5,7 @@
  * - Preferred width (twips or percentage)
  * - Alignment (left, center, right)
  * - Height and page splitting of the selected rows, width of the selected columns
+ * - Margins of the selected cells
  */
 
 import React, { useState, useEffect, useId } from 'react';
@@ -28,17 +29,22 @@ export interface TableSizes extends Pick<DocxTableValue, 'rowHeight' | 'rowCantS
   shownRowHeight?: number;
   /** The minimum height that keeps an automatic row as high as it is shown. */
   keptRowHeight?: number;
+  /** Margins of the current cell; a side left out follows the table style. Shows the margin fields. */
+  cellMargins?: DocxTableValue['cellMargins'];
 }
 
 /** The sizes changed in the dialog. */
 export interface TableSizeChange {
   rows?: { height?: NonNullable<DocxTableValue['rowHeight']>; cantSplit?: boolean };
   columns?: { width: number };
+  /** Only the sides that were entered. */
+  cells?: { margins: NonNullable<DocxTableValue['cellMargins']> };
 }
 
 const MAX_TWIPS = 31680;
 const MIN_ROW_TWIPS = 15;
 const MIN_COLUMN_TWIPS = 300;
+const MARGIN_SIDES = ['top', 'bottom', 'left', 'right'] as const;
 
 function sizeFields(sizes: TableSizes | undefined) {
   const height = sizes?.rowHeight;
@@ -149,6 +155,12 @@ const btnStyle: CSSProperties = {
   cursor: 'pointer',
 };
 
+const errorStyle: CSSProperties = {
+  fontSize: 12,
+  color: 'var(--doc-error)',
+  lineHeight: 1.5,
+};
+
 // ============================================================================
 // COMPONENT
 // ============================================================================
@@ -180,6 +192,16 @@ export function TablePropertiesDialog({
     Number.isInteger(value) && value >= min && value <= MAX_TWIPS;
   const invalidHeight = heightChanged && hasHeight && !within(height, MIN_ROW_TWIPS);
   const invalidColumn = columnChanged && !within(sizes.columnWidth, MIN_COLUMN_TWIPS);
+  const shownMargins = currentSizes?.cellMargins;
+  const [margins, setMargins] = useState<Partial<Record<(typeof MARGIN_SIDES)[number], string>>>({});
+  const invalidMargin = (side: (typeof MARGIN_SIDES)[number]) => {
+    const text = margins[side]?.trim();
+    // An emptied field is valid only where no margin was shown.
+    if (!text) return text === '' && shownMargins?.[side] !== undefined;
+    return !(Number(text) >= 0 && Number(text) <= MAX_TWIPS);
+  };
+  const marginError = MARGIN_SIDES.some(invalidMargin);
+  const invalid = invalidHeight || invalidColumn || marginError;
 
   useEffect(() => {
     if (isOpen) {
@@ -188,11 +210,12 @@ export function TablePropertiesDialog({
       setJustification(String(currentProps?.justification || 'left'));
       setChosen({ width: false, justification: false });
       setSizes(sizeFields(currentSizes));
+      setMargins({});
     }
   }, [isOpen, currentProps, currentSizes]);
 
   const handleApply = () => {
-    if (invalidHeight || invalidColumn) return;
+    if (invalid) return;
     const widthKept =
       widthType === String(currentProps?.widthType || 'auto') &&
       (widthType === 'auto' || width === (Number(currentProps?.width) || 0));
@@ -218,9 +241,16 @@ export function TablePropertiesDialog({
     if (sizes.cantSplit !== null && sizes.cantSplit !== opened.cantSplit) {
       rows.cantSplit = sizes.cantSplit;
     }
+    const cellMargins = Object.fromEntries(
+      MARGIN_SIDES.flatMap((side) => {
+        const text = margins[side]?.trim();
+        return text ? [[side, Math.round(Number(text))]] : [];
+      })
+    );
     const change: TableSizeChange = {
       ...(Object.keys(rows).length > 0 ? { rows } : {}),
       ...(columnChanged ? { columns: { width: sizes.columnWidth } } : {}),
+      ...(Object.keys(cellMargins).length > 0 ? { cells: { margins: cellMargins } } : {}),
     };
     onApply(props, Object.keys(change).length > 0 ? change : undefined);
     onClose();
@@ -374,6 +404,43 @@ export function TablePropertiesDialog({
               </div>
             </>
           )}
+
+          {shownMargins && (
+            <fieldset style={{ ...bodyStyle, border: 0, margin: 0, padding: 0 }}>
+              <legend style={{ padding: '0 0 8px', fontSize: 13, fontWeight: 600 }}>
+                {t('dialogs.tableProperties.cellMargins')}
+              </legend>
+              {MARGIN_SIDES.map((side) => (
+                <div key={side} style={rowStyle}>
+                  <label htmlFor={`${id}-${side}`} style={labelStyle}>
+                    {t(`dialogs.pageSetup.${side}`)}
+                  </label>
+                  <input
+                    id={`${id}-${side}`}
+                    type="number"
+                    style={inputStyle}
+                    min={0}
+                    max={MAX_TWIPS}
+                    aria-invalid={invalidMargin(side)}
+                    aria-describedby={invalidMargin(side) ? `${id}-margin-error` : undefined}
+                    value={margins[side] ?? shownMargins[side] ?? ''}
+                    onChange={(e) => {
+                      const { value } = e.target;
+                      setMargins((current) => ({ ...current, [side]: value }));
+                    }}
+                  />
+                  <span style={{ fontSize: 11, color: 'var(--doc-text-muted)' }}>
+                    {t('dialogs.tableProperties.units.twips')}
+                  </span>
+                </div>
+              ))}
+              {marginError && (
+                <div id={`${id}-margin-error`} role="alert" style={errorStyle}>
+                  {t('dialogs.tableProperties.cellMarginRange', { max: MAX_TWIPS })}
+                </div>
+              )}
+            </fieldset>
+          )}
         </div>
 
         <div style={footerStyle}>
@@ -387,9 +454,9 @@ export function TablePropertiesDialog({
               backgroundColor: 'var(--doc-primary)',
               color: 'var(--doc-on-primary)',
               borderColor: 'var(--doc-primary)',
-              opacity: invalidHeight || invalidColumn ? 0.5 : 1,
+              opacity: invalid ? 0.5 : 1,
             }}
-            disabled={invalidHeight || invalidColumn}
+            disabled={invalid}
             onClick={handleApply}
           >
             {t('common.apply')}

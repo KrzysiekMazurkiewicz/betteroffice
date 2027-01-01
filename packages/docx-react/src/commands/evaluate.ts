@@ -206,10 +206,11 @@ const WRAP_OPTIONS: readonly { wrap: ImageLayoutTarget; labelKey: TranslationKey
 ];
 
 /** Available only where the shell names them in `tableActions`. */
-const TABLE_SIZE_ACTIONS: readonly string[] = ['rowHeight', 'rowCantSplit', 'distributeRows', 'columnWidth', 'distributeColumns', 'autoFitContents'];
+const SHELL_TABLE_ACTIONS: readonly string[] = ['rowHeight', 'rowCantSplit', 'distributeRows', 'columnWidth', 'distributeColumns', 'autoFitContents',
+  'cellMargins', 'cellVerticalAlign', 'toggleNoWrap'];
 
 const SUPPORTED_TABLE_OBJECT_ACTIONS: ReadonlySet<string> = new Set([
-  ...TABLE_SIZE_ACTIONS,
+  ...SHELL_TABLE_ACTIONS,
   'cellFillColor',
   'borderColor',
   'borderWidth',
@@ -416,6 +417,14 @@ function validTableAction(value: unknown): boolean {
         finite(value.size) &&
         hex(value.color)
       );
+    case 'cellMargins': {
+      if (!isRecord(value.margins)) return false;
+      const margins = Object.entries(value.margins).filter(([, width]) => width !== undefined);
+      return margins.length > 0 && margins.every(([side, width]) =>
+        ['top', 'right', 'bottom', 'left'].includes(side) && finite(width) && width >= 0 && width <= 31680);
+    }
+    case 'cellVerticalAlign':
+      return ['top', 'center', 'bottom'].includes(String(value.align));
     case 'cellTextDirection':
       return value.direction === null || value.direction === 'btLr' || value.direction === 'tbRl';
     case 'tableProperties':
@@ -448,7 +457,7 @@ function evaluateTableAction(env: DocxCommandEnvironment, action: DocxTableActio
   const table = env.table;
   if (!table?.isInTable) return 'table-required';
   if (key === null) return null;
-  if (env.tableActions ? !env.tableActions.has(key) : TABLE_SIZE_ACTIONS.includes(key)) return 'unsupported-command';
+  if (env.tableActions ? !env.tableActions.has(key) : SHELL_TABLE_ACTIONS.includes(key)) return 'unsupported-command';
   if (typeof action === 'object' && !SUPPORTED_TABLE_OBJECT_ACTIONS.has(key)) {
     return 'unsupported-command';
   }
@@ -687,6 +696,9 @@ function evaluate<K extends DocxCommandId>(
                   ...(table.rowHeight === undefined ? {} : { rowHeight: table.rowHeight }),
                   ...(table.rowCantSplit === undefined ? {} : { rowCantSplit: table.rowCantSplit }),
                   ...(table.columnWidth === undefined ? {} : { columnWidth: table.columnWidth }),
+                  ...(table.cellMargins ? { cellMargins: table.cellMargins } : {}),
+                  ...(table.cellNoWrap === undefined ? {} : { cellNoWrap: table.cellNoWrap }),
+                  ...(table.cellVerticalAlign ? { cellVerticalAlign: table.cellVerticalAlign } : {}),
                   ...(table.cellDiagonals ? { cellDiagonals: table.cellDiagonals } : {}),
                   ...(table.cellTextDirection === undefined ? {} : { cellTextDirection: table.cellTextDirection }),
                 }

@@ -20,6 +20,7 @@ import type {
   YrsStoryRange,
   YrsTextMatch,
   YrsLoc,
+  YrsCellLoc,
   YrsInlineFormatDelta,
   YrsTableLoc,
   YrsTableReceipt,
@@ -188,6 +189,8 @@ export type ResidentEngineSession = Pick<
   | 'storiesChangedSince'
   | 'yrsBlocksForStory'
 > & {
+  /** Whether the table style keeps the text of a cell from wrapping. The cell's own setting comes first. */
+  styleNoWrap(at: YrsCellLoc): boolean;
   /**
    * The heights that paint rows `first` to `last` of a table as high as the tallest of them, each
    * with the exact height in twips that does the same.
@@ -1035,6 +1038,7 @@ function residentEngineSession(clientId: number): ResidentEngineSession {
       markProjectionStories([...receipt.changedStoryIds, ...receipt.createdStoryIds, ...receipt.deletedStoryIds]);
       return receipt;
     }),
+    styleNoWrap: (at) => session.style_no_wrap(JSON.stringify(at)),
     setCellBorders: (range, borders) => applyCommandMutation(range.anchor.story, () => {
       const receipt = JSON.parse(session.set_cell_borders(JSON.stringify(range), JSON.stringify(borders)));
       markProjectionStories([...receipt.changedStoryIds, ...receipt.createdStoryIds, ...receipt.deletedStoryIds]);
