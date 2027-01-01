@@ -1829,10 +1829,11 @@ fn retain_replayed_namespace_aliases(
     {
         return retain_bookmark_bindings(element, ancestors, part, budget);
     }
-    if element.matches_name("w", "ffData") {
-        normalize_form_field_data(element, ancestors);
+    let table_properties = is_kept_table_property(element, ancestors.last());
+    if table_properties || element.matches_name("w", "ffData") {
+        normalize_kept_names(element, ancestors);
     }
-    let form_data = element.name == "w:ffData";
+    let kept = element.name == "w:ffData" || table_properties;
     let row = element.name == "w:tr" && !element.attributes.is_empty();
     let smart_art =
         element.local_name() == "drawing" && crate::smart_art::is_smart_art_drawing(element);
@@ -1851,7 +1852,7 @@ fn retain_replayed_namespace_aliases(
         && !bookmarked_drawing
         && !text_box_drawing
         && !matches!(element.local_name(), "pict" | "object")
-        && !form_data
+        && !kept
     {
         return Ok(());
     }
@@ -1861,7 +1862,7 @@ fn retain_replayed_namespace_aliases(
             if name == "xmlns" || name.starts_with("xmlns:") {
                 let prefix = name.strip_prefix("xmlns:").unwrap_or("");
                 if canonical_namespace(prefix) == Some(value.as_str())
-                    || (form_data && prefix == "w" && is_wordprocessing(Some(value.as_str())))
+                    || (kept && prefix == "w" && is_wordprocessing(Some(value.as_str())))
                 {
                     bindings.shift_remove(name.as_str());
                 } else {
@@ -1903,7 +1904,7 @@ fn retain_replayed_namespace_aliases(
             {
                 used_prefixes.insert(prefix.to_owned());
             }
-            if form_data
+            if kept
                 && !name.starts_with("xmlns")
                 && let Some(prefix) = value_prefix(value)
             {
@@ -1980,8 +1981,16 @@ fn declares_foreign_w(element: &XmlElement) -> bool {
         || element.child_elements().any(declares_foreign_w)
 }
 
-/// Rewrites a kept `w:ffData` to the `w` prefix and drops its own WordprocessingML declarations.
-fn normalize_form_field_data(element: &mut XmlElement, ancestors: &[XmlElement]) {
+/// Whether `element` is a table property that a table keeps as source XML.
+fn is_kept_table_property(element: &XmlElement, parent: Option<&XmlElement>) -> bool {
+    parent.is_some_and(|parent| {
+        (element.matches_name("w", "tblPrEx") && parent.matches_name("w", "tr"))
+            || (element.matches_name("w", "tblGridChange") && parent.matches_name("w", "tblGrid"))
+    })
+}
+
+/// Rewrites a kept element to the `w` prefix and drops its own WordprocessingML declarations.
+fn normalize_kept_names(element: &mut XmlElement, ancestors: &[XmlElement]) {
     let scope: Vec<(&str, &str)> = ancestors
         .iter()
         .flat_map(|ancestor| ancestor.attributes.iter())
@@ -1992,7 +2001,8 @@ fn normalize_form_field_data(element: &mut XmlElement, ancestors: &[XmlElement])
         .copied()
         .chain(element.attributes.iter().filter_map(namespace_declaration))
         .collect();
-    if !is_wordprocessing(resolve(&scope, "w"))
+    let bound = resolve(&scope, "w");
+    if !(is_wordprocessing(bound) || (bound.is_none() && element.local_name() != "ffData"))
         || !is_wordprocessing(resolve(&own, element.namespace_prefix().unwrap_or("")))
         || declares_foreign_w(element)
     {

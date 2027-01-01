@@ -582,6 +582,9 @@ impl StoryParser<'_, '_> {
             property_changes: parse_table_property_changes(properties, formatting.as_ref()),
             formatting,
             column_widths: parse_table_grid(element.child("w", "tblGrid")),
+            grid_change: (element.child("w", "tblGrid"))
+                .and_then(|grid| grid.child("w", "tblGridChange"))
+                .and_then(|change| kept_properties(change, "w:tblGridChange")),
             rows: Vec::new(),
             trailing_bookmarks: None,
         };
@@ -610,11 +613,10 @@ impl StoryParser<'_, '_> {
         let properties = element.child("w", "trPr");
         let mut formatting = parse_document_table_row_properties(properties);
         let property_changes = parse_table_row_property_changes(properties, formatting.as_ref());
-        if let Some(margins) = crate::table::parse_cell_margins(
-            element
-                .child("w", "tblPrEx")
-                .and_then(|pr| pr.child("w", "tblCellMar")),
-        ) {
+        let exceptions = element.child("w", "tblPrEx");
+        if let Some(margins) =
+            crate::table::parse_cell_margins(exceptions.and_then(|pr| pr.child("w", "tblCellMar")))
+        {
             formatting.get_or_insert_with(Default::default).cell_margins = Some(margins);
         }
         if let Some(formatting) = formatting
@@ -636,6 +638,12 @@ impl StoryParser<'_, '_> {
                     })
                     .collect()
             }),
+            property_exceptions: exceptions
+                .filter(|pr| {
+                    pr.child_elements()
+                        .any(|child| !child.matches_name("w", "tblCellMar"))
+                })
+                .and_then(|pr| kept_properties(pr, "w:tblPrEx")),
             property_changes,
             structural_change: parse_table_row_structural_change(properties),
             structural_deletion: properties
@@ -1271,6 +1279,17 @@ pub(crate) fn bookmark_source(element: &XmlElement) -> String {
         .unwrap_or_else(|| element.to_raw_inline_xml())
 }
 
+/// The source XML of table properties the model does not read, as the element `name`. It declares
+/// the prefixes that not every story part does.
+fn kept_properties(element: &XmlElement, name: &str) -> Option<String> {
+    let xml = element.to_raw_inline_xml();
+    let known = element.name == name
+        && crate::serializer::splice::required_prefixes(&xml)?
+            .into_iter()
+            .all(crate::serializer::parts::is_story_root_prefix);
+    known.then_some(xml)
+}
+
 fn take_bookmarks(pending: &mut Vec<String>) -> Option<Vec<String>> {
     (!pending.is_empty()).then(|| std::mem::take(pending))
 }
@@ -1626,6 +1645,29 @@ mod tests {
         .parse_blocks(document.root().unwrap(), 0, false)
         .unwrap();
         (blocks, smart_art.warnings)
+    }
+
+    #[test]
+    fn kept_table_properties_take_the_w_prefix_and_declare_the_others() {
+        let w = crate::namespaces::W;
+        let table = |root: &str| {
+            let blocks = parse(&format!(
+                r#"<q:body xmlns:q="{w}" xmlns:x="urn:x"{root}><q:tbl><q:tblGrid><q:gridCol q:w="1"/><q:tblGridChange q:id="9"><q:tblGrid/></q:tblGridChange></q:tblGrid><q:tr><q:tblPrEx><q:tblPrExChange q:id="4" x:at="1"><q:tblPrEx/></q:tblPrExChange></q:tblPrEx><q:tc><q:p/></q:tc></q:tr></q:tbl></q:body>"#
+            ));
+            let BlockContent::Table(table) = &blocks[0] else {
+                panic!("{blocks:?}");
+            };
+            (
+                table.grid_change.clone(),
+                table.rows[0].property_exceptions.clone(),
+            )
+        };
+        let kept = (
+            Some(r#"<w:tblGridChange w:id="9"><w:tblGrid/></w:tblGridChange>"#.to_owned()),
+            Some(r#"<w:tblPrEx xmlns:x="urn:x"><w:tblPrExChange w:id="4" x:at="1"><w:tblPrEx/></w:tblPrExChange></w:tblPrEx>"#.to_owned()),
+        );
+        assert_eq!(table(""), kept);
+        assert_eq!(table(&format!(r#" xmlns:w="{w}""#)), kept);
     }
 
     fn text_box_chain_story(levels: usize, leaf: &str) -> String {

@@ -1223,6 +1223,7 @@ record!(docx_parse::table::Table {
     node_type => "type",
     formatting,
     property_changes => "propertyChanges",
+    grid_change => "gridChange",
     rows,
     trailing_bookmarks => "trailingBookmarks",
 } skip { column_widths });
@@ -1230,6 +1231,7 @@ record!(docx_parse::table::Table {
 record!(docx_parse::table::TableRow {
     node_type => "type",
     extra_attributes => "extraAttributes",
+    property_exceptions => "propertyExceptions",
     formatting,
     property_changes => "propertyChanges",
     structural_change => "structuralChange",
