@@ -743,6 +743,7 @@
       "reasons": {
         "noFormulas": "La tabla no tiene fórmulas.",
         "singleCell": "Coloque el cursor en una sola celda.",
+        "chooseFormula": "Esta celda contiene varias fórmulas. Coloque el cursor en la que desea cambiar.",
         "locked": "La fórmula de esta celda está bloqueada.",
         "ambiguousNumber": "Algunos números, como 1,250, podrían ser millares o decimales. Escriba los millares sin separador.",
         "syntax": "No se puede leer la fórmula. Compruebe los paréntesis y los separadores.",

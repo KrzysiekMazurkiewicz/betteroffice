@@ -743,6 +743,7 @@
       "reasons": {
         "noFormulas": "Bảng không có công thức nào.",
         "singleCell": "Hãy đặt con trỏ trong một ô duy nhất.",
+        "chooseFormula": "Ô này có nhiều công thức. Hãy đặt con trỏ tại công thức cần thay đổi.",
         "locked": "Công thức trong ô này bị khóa.",
         "ambiguousNumber": "Một số số, chẳng hạn như 1,250, có thể là hàng nghìn hoặc số thập phân. Hãy viết hàng nghìn không có dấu phân cách.",
         "syntax": "Không thể đọc công thức. Hãy kiểm tra dấu ngoặc và dấu phân cách.",

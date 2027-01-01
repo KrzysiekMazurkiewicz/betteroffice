@@ -743,6 +743,7 @@
       "reasons": {
         "noFormulas": "Die Tabelle enthält keine Formeln.",
         "singleCell": "Platzieren Sie den Cursor in einer einzelnen Zelle.",
+        "chooseFormula": "Diese Zelle enthält mehrere Formeln. Setzen Sie den Cursor an die Formel, die Sie ändern möchten.",
         "locked": "Die Formel in dieser Zelle ist gesperrt.",
         "ambiguousNumber": "Einige Zahlen, z. B. 1,250, können Tausender oder Dezimalzahlen sein. Schreiben Sie Tausender ohne Trennzeichen.",
         "syntax": "Die Formel kann nicht gelesen werden. Prüfen Sie Klammern und Trennzeichen.",

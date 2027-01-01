@@ -145,6 +145,50 @@ test('a_formula_that_holds_another_field_is_left_to_word', async () => {
   const before = await savedBody(arm);
   expect(update(arm)).toMatchObject({ status: 'refused', reason: 'formula-unsupported' });
   expect(formula(arm, { formula: '=1' }, at(arm, 0, 1))).toMatchObject({ status: 'refused', reason: 'formula-unsupported' });
+  expect(formula(arm, { formula: '=B1' }, at(arm, 1, 0))).toMatchObject({ status: 'refused', reason: 'formula-unsupported' });
+  expect(await savedBody(arm)).toBe(before);
+}, TIMEOUT);
+
+test('a_formula_is_not_calculated_from_an_old_result_but_from_a_locked_one', async () => {
+  const rows = (amount: string, lock = '') => table([[cell(run(amount)), cell(field('=A1*2', '7', lock)), cell(run(''))]]);
+  const refused = await open(rows('1.234'));
+  const before = await savedBody(refused);
+  expect(formula(refused, { formula: '=B1*100' }, at(refused, 0, 2))).toMatchObject({ status: 'refused', reason: 'formula-ambiguous-number' });
+  expect(await savedBody(refused)).toBe(before);
+  for (const [xml, result] of [[rows('3'), '600'], [rows('1.234', ' w:fldLock="1"'), '700']]) {
+    const arm = await open(xml!);
+    expect(formula(arm, { formula: '=B1*100' }, at(arm, 0, 2)).status).toBe('applied');
+    expect(shown(arm, 0, 2)).toBe(result!);
+  }
+}, TIMEOUT);
+
+test('a_changed_formula_keeps_its_switches_or_is_refused', async () => {
+  const arm = await open(table([[cell(run('7')), cell(field('=A1 \\* Roman', 'VII'))], [cell(field('=A1 \\# "0,0" \\* MERGEFORMAT', '7,0')), cell(run('x'))]]));
+  const before = await savedBody(arm);
+  expect(formula(arm, { formula: '=A1' }, at(arm, 0, 1))).toMatchObject({ status: 'refused', reason: 'formula-unsupported' });
+  expect(await savedBody(arm)).toBe(before);
+  expect(formula(arm, { formula: '=A1+1', format: '0,00' }, at(arm, 1, 0)).status).toBe('applied');
+  expect(shown(arm, 1, 0)).toBe('8,00');
+  expect(await savedBody(arm)).toContain('> =A1+1 \\# &quot;0,00&quot; \\* MERGEFORMAT <');
+}, TIMEOUT);
+
+test('of_several_formulas_in_a_cell_the_one_at_the_cursor_is_changed', async () => {
+  const xml = table([[cell(run('5')), cell(field('=A1+1', '6') + run(' oraz ') + field('=A1+2', '7'))]]);
+  for (const [anchor, focus, own, result] of [[0, 0, '=A1+1', '8 oraz 7'], [1, 1, '=A1+1', '8 oraz 7'], [7, 7, '=A1+2', '6 oraz 8'], [8, 7, '=A1+2', '6 oraz 8']] as const) {
+    const arm = await open(xml);
+    arm.state.selection = at(arm, 0, 1, anchor, focus);
+    expect(projectDocxEditState(arm.engine, arm.state).tableContext?.cellFormula?.formula).toBe(own);
+    expect(formula(arm, { formula: '=A1+3' }, at(arm, 0, 1, anchor, focus)).status).toBe('applied');
+    expect(shown(arm, 0, 1)).toBe(result);
+    expect(shown(await reopened(arm), 0, 1)).toBe(result);
+  }
+  const arm = await open(xml);
+  const before = await savedBody(arm);
+  for (const [anchor, focus] of [[4, 4], [0, 8]] as const) {
+    arm.state.selection = at(arm, 0, 1, anchor, focus);
+    expect(projectDocxEditState(arm.engine, arm.state).tableContext).not.toHaveProperty('cellFormula');
+    expect(formula(arm, { formula: '=A1+3' }, at(arm, 0, 1, anchor, focus))).toMatchObject({ status: 'refused', reason: 'formula-choice-required' });
+  }
   expect(await savedBody(arm)).toBe(before);
 }, TIMEOUT);
 

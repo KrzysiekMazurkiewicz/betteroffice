@@ -4,6 +4,7 @@ import type { DocxCommandResult } from './types';
 const REASONS: Readonly<Record<string, TranslationKey>> = {
   'no-formulas': 'table.formula.reasons.noFormulas',
   'single-cell-required': 'table.formula.reasons.singleCell',
+  'formula-choice-required': 'table.formula.reasons.chooseFormula',
   'formula-locked': 'table.formula.reasons.locked',
   'formula-ambiguous-number': 'table.formula.reasons.ambiguousNumber',
   'formula-syntax': 'table.formula.reasons.syntax',

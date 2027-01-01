@@ -743,6 +743,7 @@
       "reasons": {
         "noFormulas": "W tabeli nie ma formuł.",
         "singleCell": "Umieść kursor w jednej komórce.",
+        "chooseFormula": "W tej komórce jest kilka formuł. Umieść kursor przy tej, którą chcesz zmienić.",
         "locked": "Formuła w tej komórce jest zablokowana.",
         "ambiguousNumber": "Niektóre liczby, na przykład 1,250, mogą oznaczać tysiące albo ułamki. Zapisz tysiące bez separatora.",
         "syntax": "Nie można odczytać formuły. Sprawdź nawiasy i separatory.",

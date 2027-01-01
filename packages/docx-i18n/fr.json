@@ -743,6 +743,7 @@
       "reasons": {
         "noFormulas": "Le tableau ne contient aucune formule.",
         "singleCell": "Placez le curseur dans une seule cellule.",
+        "chooseFormula": "Cette cellule contient plusieurs formules. Placez le curseur sur celle à modifier.",
         "locked": "La formule de cette cellule est verrouillée.",
         "ambiguousNumber": "Certains nombres, comme 1,250, peuvent être des milliers ou des décimales. Écrivez les milliers sans séparateur.",
         "syntax": "La formule ne peut pas être lue. Vérifiez les parenthèses et les séparateurs.",

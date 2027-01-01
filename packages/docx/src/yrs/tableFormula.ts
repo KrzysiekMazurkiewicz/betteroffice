@@ -1,6 +1,10 @@
 import { numberMarks } from '../utils/numberMarks';
+import {
+  absolute, add, approximate, compareExact, divide, ExactSizeError, exactNumber, multiply, negated, ONE, power as raise, remainder, roundedTo, scaledTo, signOf,
+  truncated, ZERO, type Exact,
+} from './exactNumber';
 import { tableAnchors, type TableCellAnchor, type TablePayload } from './storyPlainText';
-import { latinDigits, readTableNumber, writtenOtherwise } from './tableNumber';
+import { latinDigits, readTableNumber, writtenOtherwise, type TableNumber } from './tableNumber';
 
 /**
  * Word's table formulas (`=SUM(ABOVE) \# "0.00"`), read with the separators of a language: where
@@ -22,6 +26,8 @@ export type FormulaErrorCode =
 const MAX_CODE = 2000;
 const MAX_PICTURE = 100;
 const MAX_NESTING = 32;
+/** Places that `ROUND` rounds to. */
+const MAX_PLACES = 300;
 /** Formulas that wait for one another. */
 const MAX_CHAIN = 50;
 /** Cells read and characters of code calculated for one table. */
@@ -49,9 +55,9 @@ type Side = 'LEFT' | 'RIGHT' | 'ABOVE' | 'BELOW';
 
 /** What a formula reads from its table; a cell is `null` past the end of a row. */
 interface FormulaScope {
-  number(cell: FormulaCell): number | null;
+  number(cell: FormulaCell): Exact | null;
   /** The number of a cell named alone: nothing is 0, and text is an error. */
-  only(cell: FormulaCell): number;
+  only(cell: FormulaCell): Exact;
   cellAt(row: number, column: number): FormulaCell;
   area(top: number, left: number, bottom: number, right: number): FormulaCell[];
   side(side: Side): Iterable<FormulaCell>;
@@ -64,11 +70,11 @@ interface FormulaCell {
   story: string | null;
 }
 
-type Evaluate = (scope: FormulaScope) => number;
+type Evaluate = (scope: FormulaScope) => Exact;
 interface Operand {
   value: Evaluate;
   /** The numbers of a cell reference, for the functions that take a list. */
-  list?: (scope: FormulaScope) => number[];
+  list?: (scope: FormulaScope) => Exact[];
 }
 
 interface TableFormula {
@@ -76,60 +82,61 @@ interface TableFormula {
   picture: string | null;
 }
 
-const LISTS: Record<string, (values: number[]) => number> = {
-  SUM: (values) => values.reduce((sum, value) => sum + value, 0),
-  PRODUCT: (values) => values.length ? values.reduce((product, value) => product * value, 1) : 0,
-  COUNT: (values) => values.length,
-  AVERAGE: (values) => divide(LISTS.SUM!(values), values.length),
-  MIN: (values) => values.length ? values.reduce((least, value) => Math.min(least, value)) : 0,
-  MAX: (values) => values.length ? values.reduce((most, value) => Math.max(most, value)) : 0,
+const truth = (holds: boolean) => holds ? ONE : ZERO;
+const isTrue = (value: Exact) => signOf(value) !== 0;
+
+const LISTS: Record<string, (values: Exact[]) => Exact> = {
+  SUM: (values) => values.reduce(add, ZERO),
+  PRODUCT: (values) => values.length ? values.reduce(multiply) : ZERO,
+  COUNT: (values) => exactNumber(values.length),
+  AVERAGE: (values) => quotient(LISTS.SUM!(values), exactNumber(values.length)),
+  MIN: (values) => values.length ? values.reduce((least, value) => compareExact(value, least) < 0 ? value : least) : ZERO,
+  MAX: (values) => values.length ? values.reduce((most, value) => compareExact(value, most) > 0 ? value : most) : ZERO,
 };
 
-const FUNCTIONS: Record<string, { count: number; run: (args: (() => number)[]) => number }> = {
-  ABS: { count: 1, run: ([x]) => Math.abs(x!()) },
-  INT: { count: 1, run: ([x]) => Math.trunc(x!()) },
-  SIGN: { count: 1, run: ([x]) => Math.sign(x!()) },
-  NOT: { count: 1, run: ([x]) => Number(x!() === 0) },
-  MOD: { count: 2, run: ([x, y]) => {
-    const by = y!();
-    if (by === 0) throw new FormulaError('divide-by-zero');
-    return x!() % by;
+const FUNCTIONS: Record<string, { count: number; run: (args: (() => Exact)[]) => Exact }> = {
+  ABS: { count: 1, run: ([x]) => absolute(x!()) },
+  INT: { count: 1, run: ([x]) => truncated(x!()) },
+  SIGN: { count: 1, run: ([x]) => exactNumber(signOf(x!())) },
+  NOT: { count: 1, run: ([x]) => truth(!isTrue(x!())) },
+  MOD: { count: 2, run: ([x, y]) => remainder(x!(), divisor(y!())) },
+  ROUND: { count: 2, run: ([x, digits]) => {
+    const value = x!();
+    const places = approximate(truncated(digits!()));
+    return places > MAX_PLACES ? value : roundedTo(value, Math.max(places, -MAX_PLACES));
   } },
-  ROUND: { count: 2, run: ([x, digits]) => roundTo(x!(), Math.trunc(digits!())) },
-  AND: { count: 2, run: ([x, y]) => Number(x!() !== 0 && y!() !== 0) },
-  OR: { count: 2, run: ([x, y]) => Number(x!() !== 0 || y!() !== 0) },
-  IF: { count: 3, run: ([test, then, otherwise]) => test!() !== 0 ? then!() : otherwise!() },
+  AND: { count: 2, run: ([x, y]) => truth(isTrue(x!()) && isTrue(y!())) },
+  OR: { count: 2, run: ([x, y]) => truth(isTrue(x!()) || isTrue(y!())) },
+  IF: { count: 3, run: ([test, then, otherwise]) => isTrue(test!()) ? then!() : otherwise!() },
   DEFINED: { count: 1, run: ([x]) => {
     try {
       x!();
-      return 1;
+      return ONE;
     } catch (error) {
-      if (error instanceof FormulaError && error.text() !== null) return 0;
-      throw error;
+      const failure = formulaError(error);
+      if (failure.text() !== null) return ZERO;
+      throw failure;
     }
   } },
 };
 
-function divide(value: number, by: number): number {
-  if (by === 0) throw new FormulaError('divide-by-zero');
-  return value / by;
+/** `error` as one of a formula; any other is thrown on. */
+function formulaError(error: unknown): FormulaError {
+  if (error instanceof FormulaError) return error;
+  if (error instanceof ExactSizeError) return new FormulaError(error.large ? 'too-large' : 'too-complex');
+  throw error;
 }
 
-/** Rounds halves away from zero, as decimal digits read; `digits` below zero round tens and hundreds. */
-function roundTo(value: number, digits: number): number {
-  const scale = 10 ** Math.min(Math.abs(digits), 300);
-  const scaled = Math.abs(digits < 0 ? value / scale : value * scale);
-  if (!Number.isFinite(scaled)) return value;
-  const rounded = Math.round(scaled * (1 + Number.EPSILON));
-  return Math.sign(value) * (digits < 0 ? rounded * scale : rounded / scale);
+function divisor(by: Exact): Exact {
+  if (!isTrue(by)) throw new FormulaError('divide-by-zero');
+  return by;
 }
 
-/** Sums of decimal fractions compare as they read: 0,1 + 0,2 equals 0,3. */
-const compared = (value: number) => Number(value.toPrecision(14));
+const quotient = (value: Exact, by: Exact) => divide(value, divisor(by));
 
-const COMPARISONS: Record<string, (a: number, b: number) => boolean> = {
-  '=': (a, b) => a === b, '<>': (a, b) => a !== b, '<': (a, b) => a < b,
-  '<=': (a, b) => a <= b, '>': (a, b) => a > b, '>=': (a, b) => a >= b,
+const COMPARISONS: Record<string, (order: number) => boolean> = {
+  '=': (order) => order === 0, '<>': (order) => order !== 0, '<': (order) => order < 0,
+  '<=': (order) => order <= 0, '>': (order) => order > 0, '>=': (order) => order >= 0,
 };
 
 const tokenAfter = (fraction: string) =>
@@ -172,21 +179,32 @@ function columnName(column: number): string {
 /** `3:3` or `C:C`. */
 const wholeRange = (name: string | number) => `${name}:${name}`;
 
-/** Parses a field code that starts with `=`. Bookmarks and switches other than a number format are `unsupported`. */
-function parseTableFormula(instruction: string, language: string): TableFormula {
-  if (instruction.length > MAX_CODE) throw new FormulaError('too-complex');
-  const switches = instruction.search(/\\[#*@!]/);
-  const code = (switches < 0 ? instruction : instruction.slice(0, switches)).trim();
-  if (!code.startsWith('=')) throw new FormulaError('syntax');
+/**
+ * The number format of a field code, and the switches that keep the look of its result. Any other
+ * switch is `unsupported`.
+ */
+export function formulaSwitches(instruction: string): { picture: string | null; kept: string } {
+  const from = instruction.indexOf('\\');
   let picture: string | null = null;
-  let rest = switches < 0 ? '' : instruction.slice(switches).trim();
+  let kept = '';
+  let rest = from < 0 ? '' : instruction.slice(from).trim();
   while (rest) {
     const match = /^\\([#*])\s*(?:"([^"]*)"|(\S+))\s*/.exec(rest);
     if (!match) throw new FormulaError('unsupported', rest);
     if (match[1] === '#') picture = match[2] ?? match[3]!;
-    else if (!/^(?:MERGEFORMAT|CHARFORMAT)$/i.test(match[2] ?? match[3]!)) throw new FormulaError('unsupported', match[0].trim());
+    else if (/^(?:MERGEFORMAT|CHARFORMAT)$/i.test(match[2] ?? match[3]!)) kept += `${match[0].trim()} `;
+    else throw new FormulaError('unsupported', match[0].trim());
     rest = rest.slice(match[0].length);
   }
+  return { picture, kept };
+}
+
+/** Parses a field code that starts with `=`. Bookmarks and switches other than {@link formulaSwitches} are `unsupported`. */
+function parseTableFormula(instruction: string, language: string): TableFormula {
+  if (instruction.length > MAX_CODE) throw new FormulaError('too-complex');
+  const code = instruction.split('\\')[0]!.trim();
+  if (!code.startsWith('=')) throw new FormulaError('syntax');
+  const { picture } = formulaSwitches(instruction);
   if (picture !== null) formatNumber(0, picture, language);
   return { evaluate: parseExpression(tokenize(code.slice(1), language)), picture };
 }
@@ -276,7 +294,7 @@ function parseExpression(tokens: string[]): Evaluate {
     }
     if (name === 'TRUE' || name === 'FALSE') {
       if (args.length) throw new FormulaError('argument-count', name);
-      return { value: () => Number(name === 'TRUE') };
+      return { value: () => truth(name === 'TRUE') };
     }
     const called = Object.hasOwn(FUNCTIONS, name) ? FUNCTIONS[name] : undefined;
     if (!called) throw new FormulaError('unknown-function', name);
@@ -297,12 +315,12 @@ function parseExpression(tokens: string[]): Evaluate {
     if (referred) return referred;
     if (/^\d/.test(token)) {
       const fraction = token.split(/[.,]/)[1] ?? '';
-      const value = Number(token.replace(',', '.'));
+      const value = exactNumber(token.replace(',', '.'));
       return { value: (scope) => { scope.digits(fraction.length); return value; } };
     }
     const name = token.toUpperCase();
     if (take('(')) return call(name);
-    if (name === 'TRUE' || name === 'FALSE') return { value: () => Number(name === 'TRUE') };
+    if (name === 'TRUE' || name === 'FALSE') return { value: () => truth(name === 'TRUE') };
     throw new FormulaError('unsupported', token);
   };
 
@@ -310,27 +328,28 @@ function parseExpression(tokens: string[]): Evaluate {
     const sign = take('-', '+');
     if (sign) {
       const { value } = nested(unary);
-      return { value: sign === '-' ? (scope) => -value(scope) : value };
+      return { value: sign === '-' ? (scope) => negated(value(scope)) : value };
     }
     const operand = primary();
-    let by = 1;
-    while (take('%')) by *= 100;
-    return by === 1 ? operand : { value: (scope) => { scope.digits(2); return operand.value(scope) / by; } };
+    let percents = 0;
+    while (take('%')) percents += 1;
+    const by = { above: 100n ** BigInt(percents), below: 1n };
+    return percents === 0 ? operand : { value: (scope) => { scope.digits(2); return divide(operand.value(scope), by); } };
   };
 
-  const binary = (next: () => Operand, operators: Record<string, (a: number, b: number) => number>) => (): Operand => {
+  const binary = (next: () => Operand, operators: Record<string, (a: Exact, b: Exact) => Exact>) => (): Operand => {
     const first = next();
-    const rest: { run: (a: number, b: number) => number; value: Evaluate }[] = [];
+    const rest: { run: (a: Exact, b: Exact) => Exact; value: Evaluate }[] = [];
     for (let operator = take(...Object.keys(operators)); operator; operator = take(...Object.keys(operators))) {
       rest.push({ run: operators[operator]!, value: next().value });
     }
     return rest.length ? { value: (scope) => rest.reduce((left, { run, value }) => run(left, value(scope)), first.value(scope)) } : first;
   };
-  const power = binary(unary, { '^': (a, b) => a ** b });
-  const product = binary(power, { '*': (a, b) => a * b, '/': divide });
-  const sum = binary(product, { '+': (a, b) => a + b, '-': (a, b) => a - b });
+  const power = binary(unary, { '^': (a, b) => raise(signOf(b) < 0 ? divisor(a) : a, b) });
+  const product = binary(power, { '*': multiply, '/': quotient });
+  const sum = binary(product, { '+': add, '-': (a, b) => add(a, negated(b)) });
   const expression = binary(sum, Object.fromEntries(Object.entries(COMPARISONS)
-    .map(([operator, holds]) => [operator, (a: number, b: number) => Number(holds(compared(a), compared(b)))])));
+    .map(([operator, holds]) => [operator, (a: Exact, b: Exact) => truth(holds(compareExact(a, b)))])));
 
   const { value } = expression();
   if (at < tokens.length) unexpected();
@@ -338,16 +357,18 @@ function parseExpression(tokens: string[]): Evaluate {
 }
 
 /** Writes `value` as Word's numeric picture says; a missing `#` digit takes no room. */
-export function formatNumber(value: number, picture: string, language: string): string {
+export function formatNumber(number: Exact | number, picture: string, language: string): string {
+  const value = typeof number === 'number' ? exactNumber(number) : number;
+  const sign = signOf(value);
   const { decimal } = numberMarks(language);
   const sections = picture.match(/(?:'[^']*'|[^;'])+/g) ?? [''];
   const [positive = '', negative, zero] = sections;
   if (sections.length > 3 || picture.length > MAX_PICTURE) throw new FormulaError('picture', picture);
-  if (zero !== undefined && value === 0) return section(0, zero, false, decimal);
-  return value < 0 && negative !== undefined ? section(-value, negative, false, decimal) : section(value, positive, true, decimal);
+  if (zero !== undefined && sign === 0) return section(value, zero, false, decimal);
+  return sign < 0 && negative !== undefined ? section(negated(value), negative, false, decimal) : section(value, positive, true, decimal);
 }
 
-function section(value: number, picture: string, signed: boolean, decimal: '.' | ','): string {
+function section(value: Exact, picture: string, signed: boolean, decimal: '.' | ','): string {
   const literals: string[] = [];
   const masked = picture.replace(/'([^']*)'/g, (_, text: string) => {
     literals.push(text);
@@ -371,16 +392,17 @@ function section(value: number, picture: string, signed: boolean, decimal: '.' |
   const whole = grouping ? run[0] : run[0].slice(0, last);
   const fraction = grouping ? '' : run[0].slice(last + 1);
   const group = /[., \u00a0\u202f]/.exec(whole)?.[0];
-  const digits = roundTo(Math.abs(value), fraction.length).toFixed(fraction.length).split('.');
-  let units = digits[0]!;
+  const digits = String(scaledTo(absolute(value), fraction.length)).padStart(fraction.length + 1, '0');
+  const point = digits.length - fraction.length;
+  let units = digits.slice(0, point);
   if (/^x/i.test(whole)) units = units.slice(-whole.replace(/[^0#x]/gi, '').length);
   units = units.padStart(whole.replace(/^[^0]*/, '').replace(/[^0]/g, '').length, '0');
   if (units === '0' && !whole.includes('0')) units = '';
   if (group) units = units.replace(/\B(?=(\d{3})+$)/g, /[.,]/.test(group) ? group : '\u00a0');
-  let part = digits[1] ?? '';
+  let part = digits.slice(point);
   while (part.endsWith('0') && fraction[part.length - 1] === '#') part = part.slice(0, -1);
-  const isZero = !/[1-9]/.test(digits.join(''));
-  const below = value < 0 && !isZero;
+  const isZero = !/[1-9]/.test(digits);
+  const below = signOf(value) < 0 && !isZero;
   let drawn = false;
   const signs = (text: string) => text.replace(/[-+]/g, (sign) => {
     drawn = true;
@@ -391,8 +413,15 @@ function section(value: number, picture: string, signed: boolean, decimal: '.' |
   return shown(`${head}${below && !drawn ? '-' : ''}${number}${tail}`);
 }
 
-/** Text of a cell, and its formulas as they stand in it. */
-export type FormulaCellPart = string | { instruction: string; result: string };
+/** Text of a cell, and its formulas as they stand in it; one that is `unreadable` holds more than its code. */
+export type FormulaCellPart = string | { instruction: string; result: string; unreadable?: boolean };
+
+/** The value of a cell by its digits. */
+function exactValue({ digits: [whole, fraction], value, unit }: TableNumber): Exact {
+  const size = exactNumber(`${whole || '0'}${fraction && `.${fraction}`}`);
+  const number = unit === '%' ? divide(size, { above: 100n, below: 1n }) : size;
+  return value < 0 ? negated(number) : number;
+}
 
 interface RowCell {
   cell: FormulaCell;
@@ -406,7 +435,7 @@ export class TableFormulas {
   private readonly headers: number;
   private readonly parts = new Map<string, readonly FormulaCellPart[]>();
   private readonly shown = new Map<string, { text: string; value?: number } | FormulaError>();
-  private readonly numbers = new Map<string, ReturnType<typeof readTableNumber>>();
+  private readonly numbers = new Map<string, { value: Exact; decimals: number } | Extract<ReturnType<typeof readTableNumber>, string | null>>();
   private readonly reading = new Set<string>();
   private work = 0;
   private mixed?: boolean;
@@ -447,6 +476,14 @@ export class TableFormulas {
   }
 
   private evaluate(story: string, instruction: string): { text: string; value: number } {
+    try {
+      return this.result(story, instruction);
+    } catch (error) {
+      throw formulaError(error);
+    }
+  }
+
+  private result(story: string, instruction: string): { text: string; value: number } {
     this.spend(instruction.length);
     const formula = parseTableFormula(instruction, this.language);
     const at = this.places.get(story);
@@ -465,7 +502,7 @@ export class TableFormulas {
       number,
       only: (cell) => {
         const text = cell.story === null ? '' : this.show(cell.story).text;
-        if (!text.trim()) return 0;
+        if (!text.trim()) return ZERO;
         const found = number(cell);
         if (found === null) throw new FormulaError('not-a-number', described(cell, text));
         return found;
@@ -491,9 +528,9 @@ export class TableFormulas {
       },
       side: (side) => this.side(side, at),
     });
-    if (!Number.isFinite(value) || Math.abs(value) >= 1e15) throw new FormulaError('too-large');
+    if (compareExact(absolute(value), exactNumber(1e15)) >= 0) throw new FormulaError('too-large');
     const picture = formula.picture ?? `0${numberMarks(this.language).decimal}${'#'.repeat(Math.min(digits, 10))}`;
-    return { text: formatNumber(value, picture, this.language), value };
+    return { text: formatNumber(value, picture, this.language), value: approximate(value) };
   }
 
   /** The cells on one side of a formula, from the one beside it on. */
@@ -526,7 +563,8 @@ export class TableFormulas {
     let number = this.numbers.get(key);
     if (number === undefined) {
       const { text, value } = this.show(cell.story);
-      number = readTableNumber(text, this.language, mixed, value);
+      const read = readTableNumber(text, this.language, mixed, value);
+      number = read === null || typeof read === 'string' ? read : { value: exactValue(read), decimals: read.decimals };
       this.numbers.set(key, number);
     }
     if (typeof number === 'string') throw new FormulaError(number, described(cell, this.show(cell.story).text));
@@ -556,12 +594,9 @@ export class TableFormulas {
     try {
       const parts = this.partsOf(story).map((part): { text: string; value?: number } => {
         if (typeof part === 'string') return { text: part };
-        try {
-          return this.evaluate(story, part.instruction);
-        } catch (error) {
-          if (error instanceof FormulaError && error.text() === null && error.code !== 'too-complex') return { text: part.result };
-          throw error;
-        }
+        // Its stored result may be that of other values, so nothing is calculated from it.
+        if (part.unreadable) throw new FormulaError('unsupported');
+        return this.evaluate(story, part.instruction);
       });
       const digits = parts.filter(({ text }) => /\d/.test(latinDigits(text)));
       const shown = { text: parts.map(({ text }) => text).join(''), ...(digits.length === 1 && { value: digits[0]!.value }) };

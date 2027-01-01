@@ -1,7 +1,7 @@
 import type { YrsCellLoc, YrsLoc, YrsStoryRange, YrsStorySegment, YrsTableRange } from './index';
 import type { DocxTableFormulaPatch, DocxTableFormulasPatch, DocxWorkerCommandEngine } from './residentCommandProtocol';
 import { embedPlainText, type TablePayload } from './storyPlainText';
-import { describeFormula, FormulaError, TableFormulas, type FormulaCellPart } from './tableFormula';
+import { describeFormula, FormulaError, formulaSwitches, TableFormulas, type FormulaCellPart } from './tableFormula';
 import { isUnavailableTablePayload } from './tableUnavailable';
 
 /** An instruction and result for the formula at `at`. */
@@ -54,10 +54,21 @@ function cellFormulas(engine: DocxWorkerCommandEngine, story: string): (FormulaF
   return formulas;
 }
 
-/** The formula a cell holds and its number format. */
-export function cellFormula(engine: DocxWorkerCommandEngine, story: string): { formula: string; format: string | null } | null {
-  const [formula] = cellFormulas(engine, story);
-  return formula ? describeFormula(formula.instruction) : null;
+/** The formula of a cell, or of several the one that `selected` touches; `ambiguous` when it touches none or more of them. */
+function selectedFormula(engine: DocxWorkerCommandEngine, { story, start, end }: YrsStoryRange) {
+  const formulas = cellFormulas(engine, story);
+  if (formulas.length < 2) return formulas[0] ?? null;
+  const order = engine.geometryReader.storySegments(story).flatMap((part) => part.kind === 'pilcrow' ? [part.paraId] : []);
+  const before = (a: { paraId: string; offset: number }, b: { paraId: string; offset: number }) =>
+    a.paraId === b.paraId ? a.offset <= b.offset : order.indexOf(a.paraId) < order.indexOf(b.paraId);
+  const touched = formulas.filter(({ at }) => before(at, end) && before(start, { ...at, offset: at.offset + 1 }));
+  return touched.length === 1 ? touched[0]! : 'ambiguous';
+}
+
+/** The formula a command would change and its number format. */
+export function cellFormula(engine: DocxWorkerCommandEngine, selected: YrsStoryRange): { formula: string; format: string | null } | null {
+  const formula = selectedFormula(engine, selected);
+  return formula && formula !== 'ambiguous' ? describeFormula(formula.instruction) : null;
 }
 
 /** What a cell shows, without text suggested for deletion. */
@@ -67,7 +78,7 @@ function cellParts(engine: DocxWorkerCommandEngine, story: string): FormulaCellP
     if (part.attributes.del) return [];
     if (part.kind === 'text') return [part.text];
     const formula = formulaOf(part);
-    return [formula ? formula.locked || formula.nested ? formula.result : formula : embedPlainText(engine.geometryReader, part.embedKind, part.payload)];
+    return [formula ? formula.locked ? formula.result : { ...formula, unreadable: formula.nested } : embedPlainText(engine.geometryReader, part.embedKind, part.payload)];
   });
 }
 
@@ -83,14 +94,23 @@ export function prepareFormulas(
   const { language = 'en', errors } = patch;
   const table = engine.tablePayload(focused.story, focused.tableIndex) as TablePayload | null;
   if (!table || isUnavailableTablePayload(table) || !table.rows?.length) return { reason: 'invalid-cell-target' };
-  const instruction = 'formula' in patch ? ` ${patch.formula.trim()}${patch.format ? ` \\# "${patch.format}"` : ''} ` : null;
+  if ('formula' in patch && (range.head.row !== range.anchor.row || range.head.column !== range.anchor.column)) return { reason: 'single-cell-required' };
+  const current = 'formula' in patch ? selectedFormula(engine, selected) : null;
+  if (current === 'ambiguous') return { reason: 'formula-choice-required' };
+  let kept = '';
+  try {
+    // A switch that cannot be calculated would be lost with the old code.
+    if (current && !current.locked) ({ kept } = formulaSwitches(current.instruction));
+  } catch (error) {
+    if (!(error instanceof FormulaError)) throw error;
+    return reasonOf(error);
+  }
+  const instruction = 'formula' in patch ? ` ${patch.formula.trim()}${patch.format ? ` \\# "${patch.format}"` : ''} ${kept}` : null;
   // Cells that read the edited one meet its new formula, so that a circle through it is found.
   const formulas = new TableFormulas(table, (story) => instruction !== null && story === selected.story
     ? [{ instruction, result: '' }] : cellParts(engine, story), language);
   if (instruction !== null) {
-    if (range.head.row !== range.anchor.row || range.head.column !== range.anchor.column) return { reason: 'single-cell-required' };
     const { story } = selected;
-    const [current] = cellFormulas(engine, story);
     if (current?.locked) return { reason: 'formula-locked' };
     if (current?.nested) return { reason: 'formula-unsupported' };
     let result: string;

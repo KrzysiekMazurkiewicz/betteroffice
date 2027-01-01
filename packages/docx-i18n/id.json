@@ -743,6 +743,7 @@
       "reasons": {
         "noFormulas": "Tabel tidak memiliki rumus.",
         "singleCell": "Letakkan kursor di satu sel.",
+        "chooseFormula": "Sel ini berisi beberapa rumus. Letakkan kursor pada rumus yang ingin diubah.",
         "locked": "Rumus di sel ini terkunci.",
         "ambiguousNumber": "Beberapa angka, seperti 1,250, bisa berarti ribuan atau desimal. Tulis ribuan tanpa pemisah.",
         "syntax": "Rumus tidak dapat dibaca. Periksa tanda kurung dan pemisahnya.",

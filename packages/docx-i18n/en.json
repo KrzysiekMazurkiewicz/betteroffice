@@ -743,6 +743,7 @@
       "reasons": {
         "noFormulas": "The table has no formulas.",
         "singleCell": "Place the cursor in a single cell.",
+        "chooseFormula": "This cell has several formulas. Place the cursor at the one to change.",
         "locked": "The formula in this cell is locked.",
         "ambiguousNumber": "Some numbers, such as 1,250, could be thousands or fractions. Write thousands without a separator.",
         "syntax": "The formula can't be read. Check its brackets and separators.",

@@ -743,6 +743,7 @@
       "reasons": {
         "noFormulas": "Tabloda formül yok.",
         "singleCell": "İmleci tek bir hücreye yerleştirin.",
+        "chooseFormula": "Bu hücrede birden fazla formül var. İmleci değiştirmek istediğiniz formülün yanına getirin.",
         "locked": "Bu hücredeki formül kilitli.",
         "ambiguousNumber": "1,250 gibi bazı sayılar binlik veya ondalık olabilir. Binlikleri ayırıcı kullanmadan yazın.",
         "syntax": "Formül okunamıyor. Ayraçları ve ayırıcıları denetleyin.",

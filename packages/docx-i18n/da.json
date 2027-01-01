@@ -743,6 +743,7 @@
       "reasons": {
         "noFormulas": "Tabellen har ingen formler.",
         "singleCell": "Placér markøren i en enkelt celle.",
+        "chooseFormula": "Denne celle indeholder flere formler. Placer markøren ved den, der skal ændres.",
         "locked": "Formlen i denne celle er låst.",
         "ambiguousNumber": "Nogle tal, f.eks. 1,250, kan være tusinder eller decimaltal. Skriv tusinder uden skilletegn.",
         "syntax": "Formlen kan ikke læses. Kontrollér parenteser og separatorer.",

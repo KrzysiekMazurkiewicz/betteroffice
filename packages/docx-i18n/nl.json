@@ -743,6 +743,7 @@
       "reasons": {
         "noFormulas": "De tabel bevat geen formules.",
         "singleCell": "Plaats de cursor in één cel.",
+        "chooseFormula": "Deze cel bevat meerdere formules. Plaats de cursor bij de formule die u wilt wijzigen.",
         "locked": "De formule in deze cel is vergrendeld.",
         "ambiguousNumber": "Sommige getallen, zoals 1,250, kunnen duizendtallen of decimalen zijn. Schrijf duizendtallen zonder scheidingsteken.",
         "syntax": "De formule kan niet worden gelezen. Controleer de haakjes en scheidingstekens.",

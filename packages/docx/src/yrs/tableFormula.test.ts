@@ -59,6 +59,21 @@ test('arithmetic_and_functions_follow_the_documented_list', () => {
   ]) expect(calculate([['?']], formula!)).toBe(value!);
 });
 
+test('decimal_amounts_are_calculated_exactly', () => {
+  const rows = [['0,29', '100', '0,30', '0,10'], ['5,30', '5,00', '290', '1000'], ['100000000000001', '100000000000000', '-0,29', '0,1%'], ['?', '', '', '']];
+  for (const [formula, value] of [
+    ['=INT(A1*B1)', '29'], ['=ROUND(A1*B1;0)', '29'], ['=MOD(C1;D1)', '0'], ['=INT((A2-B2)*10)', '3'], ['=INT(C2/D2*100)', '29'], ['=INT(C3*B1)', '-29'],
+    ['=MOD(-C1-0,05;D1)', '-0,05'], ['=MOD(7;-4)', '3'], ['=A3-B3', '1'], ['=IF(A3>B3;100;0)', '100'], ['=IF(A3=B3;100;0)', '0'], ['=MAX(A3;B3)-B3', '1'],
+    ['=IF(1/3*3=1;1;0)', '1'], ['=IF(A1+0,01=C1;1;0)', '1'], ['=INT(1000^(1/3))', '10'], ['=2^-2', '0,25'], ['=(1+5%/12)^360 \\# "0,000000"', '4,467744'],
+    ['=D3*1000', '1'], ['=2^0,5 \\# "0,0000"', '1,4142'], ['=1^99999', '1'],
+  ]) expect([formula, calculate(rows, formula!)]).toEqual([formula, value]);
+  for (const [formula, code] of [['=0^-1', 'divide-by-zero'], ['=(-8)^0,5', 'too-large'], ['=9^99999', 'too-large'], ['=9^9999/9^9998', 'too-large']]) {
+    expect([formula, refusal(() => calculate(rows, formula!))]).toEqual([formula, code]);
+  }
+  const shares = Array.from({ length: 300 }, () => ['99,50%']);
+  expect(calculate([...shares, ['?']], '=PRODUCT(ABOVE) \\# "0,00000"')).toBe('0,22229');
+});
+
 test('pictures_format_with_polish_and_english_separators', () => {
   for (const [value, picture, shown] of [
     [1234567.891, '# ##0,00', '1\u00a0234\u00a0567,89'], [5, '# ##0,00', '5,00'], [1234.5, '#,##0.00', '1,234.50'], [1234.5, '#.##0,00', '1.234,50'],
@@ -97,8 +112,11 @@ test('errors_are_shown_in_the_words_given_and_else_in_those_of_word', () => {
 test('a_formula_reads_other_formulas_as_they_are_now', () => {
   expect(calculate([['2'], ['=A1*10'], ['?']], '=SUM(A1:A2)')).toBe('22');
   expect(calculate([['2'], ['=Zakladka'], ['?']], '=A1')).toBe('2');
-  // A formula that cannot be read counts by the result it holds.
-  expect(refusal(() => calculate([['2'], ['=ROUND(A1/7,2)'], ['?']], '=A2'))).toBe('not-a-number');
+  // The result it holds may be that of other values.
+  for (const [cells, code] of [[['2', '=ROUND(A1/7,2)'], 'argument-count'], [['2', '=Zakladka'], 'unsupported'], [['1.234', '=A1*2'], 'ambiguous-number']] as const) {
+    expect(refusal(() => calculate([...cells.map((text) => [text]), ['?']], '=A2*100'))).toBe(code);
+    expect(calculate([...cells.map((text) => [text]), ['?']], '=5')).toBe('5');
+  }
 });
 
 test('the_result_of_another_formula_is_never_ambiguous', () => {
