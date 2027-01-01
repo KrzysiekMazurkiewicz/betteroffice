@@ -153,6 +153,25 @@ test('a bookmark that starts or ends between the paragraphs is refused, and kept
       assertBookmarkInvariant(bytes, saved);
       expect(order(saved)).toBe(expected);
     }
+    // One after the other in one session, whichever goes first; one blank paragraph parts the tables.
+    for (const texts of [['A;B', 'C;D'], ['C;D', 'A;B']]) {
+      const both = await open(bytes);
+      const record = { full: false };
+      for (const text of texts) {
+        const index = both.engine.paragraphs('body').findIndex((entry) => entry.text === text);
+        select(both, index, index, 3);
+        expect(convert(both, { separator: ';' }).status).toBe('applied');
+        assertBookmarkInvariant(bytes, await save(both, bytes, record));
+      }
+      const saved = await save(both, bytes, record);
+      expect(order(saved).replaceAll('¶', '')).toBe(body.startsWith(mark.start) ? 'Before[A|B|]C|D|After' : 'BeforeA|B|[C|D|]After');
+      expect(outline(both).slice(0, 3)).toEqual(['Before', '', 'After']);
+      for (const text of [...texts].reverse()) {
+        expect(execute(both, command(both, 'undo', {})).status).toBe('applied');
+        expect(both.engine.paragraphs('body').map((entry) => entry.text)).toContain(text);
+      }
+      expect(order(await save(both, bytes, record))).toBe(order(bytes));
+    }
   }
 }, TIMEOUT);
 
