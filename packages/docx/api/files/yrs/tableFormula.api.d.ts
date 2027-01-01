@@ -16,7 +16,7 @@ export declare const FORMULA_ERRORS: {
     readonly 'too-large': "Number Too Large";
 };
 export type FormulaCellError = keyof typeof FORMULA_ERRORS;
-export type FormulaErrorCode = FormulaCellError | 'syntax' | 'unknown-function' | 'argument-count' | 'picture' | 'unsupported' | 'ambiguous-number' | 'too-complex';
+export type FormulaErrorCode = FormulaCellError | 'syntax' | 'unknown-function' | 'argument-count' | 'picture' | 'unsupported' | 'ambiguous-number' | 'too-complex' | 'inexact';
 export declare class FormulaError extends Error {
     readonly code: FormulaErrorCode;
     private readonly detail;
