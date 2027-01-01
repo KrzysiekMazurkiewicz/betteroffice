@@ -12,6 +12,7 @@ import { Button } from './Button';
 import { Tooltip } from './Tooltip';
 import { MaterialSymbol } from './MaterialSymbol';
 import { cn } from '../../lib/utils';
+import { sortAtCursor, type TableSortTarget } from '../../commands/tableSort';
 import type { TableAction } from './TableToolbar';
 import { useFixedDropdown } from '../../hooks/useFixedDropdown';
 import { useTranslation } from '../../i18n';
@@ -28,6 +29,8 @@ export interface TableMoreDropdownProps {
     canSplitCell?: boolean;
     hasMultiCellSelection?: boolean;
     table?: { attrs?: { justification?: string } };
+    /** What sorting by the current column starts from. */
+    sort?: TableSortTarget | null;
   } | null;
 }
 
@@ -196,6 +199,8 @@ export function TableMoreDropdown({
           <div style={separatorStyles} role="separator" />
 
           {/* Select */}
+          {menuItem('selectRow', 'table_rows', t('table.selectRow'), 'selectRow')}
+          {menuItem('selectColumn', 'view_column', t('table.selectColumn'), 'selectColumn')}
           {menuItem('selectTable', 'select_all', t('table.selectTable'), 'selectTable')}
 
           <div style={separatorStyles} role="separator" />
@@ -314,9 +319,18 @@ export function TableMoreDropdown({
 
           <div style={separatorStyles} role="separator" />
 
+          {menuItem('sortAscending', 'keyboard_arrow_up', t('table.sort.ascending'), sortAtCursor(tableContext?.sort, 'ascending'))}
+          {menuItem('sortDescending', 'keyboard_arrow_down', t('table.sort.descending'), sortAtCursor(tableContext?.sort, 'descending'))}
+          {menuItem('sort', 'swap_vert', t('table.sort.more'), { type: 'openTableSort' })}
+
+          <div style={separatorStyles} role="separator" />
+
           {/* Other options */}
           {menuItem('headerRow', 'table_rows', t('tableAdvanced.toggleHeaderRow'), {
             type: 'toggleHeaderRow',
+          })}
+          {menuItem('distributeRows', 'table_rows', t('tableAdvanced.distributeRows'), {
+            type: 'distributeRows',
           })}
           {menuItem('distribute', 'view_column', t('tableAdvanced.distributeColumns'), {
             type: 'distributeColumns',

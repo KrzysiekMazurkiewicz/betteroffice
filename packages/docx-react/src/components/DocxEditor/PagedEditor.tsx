@@ -81,6 +81,7 @@ import type {
 import type { WrapType } from '@betteroffice/docx/docx/wrapTypes';
 import {
   breakRefusedWhileSuggesting,
+  isLockedContentRefusal,
   yrsLocToProjectedDisplayPosition,
   type YrsInlineFormatDelta,
   type YrsLoc,
@@ -144,10 +145,12 @@ import {
   type YrsToolbarSelection,
 } from './yrsToolbar';
 import {
+  currentYrsTableContext,
   currentYrsTableTarget,
   currentYrsSelectionRange,
-  setYrsTableProperty,
+  setYrsCellTextDirection,
   setYrsSelectionInCell,
+  toggledHeaderRows,
   yrsEmbedIdForProjectedNode,
   yrsImageGeometryForProjectedNode,
   yrsImageTransformForProjectedNode,
@@ -463,6 +466,8 @@ export interface PagedEditorRef {
   isWorkerViewer(): boolean;
   /** Reads the display selection from the worker. */
   readViewerSelectionInfo(): Promise<DocxSelectionInfo | null>;
+  /** Collapses a viewer selection at its display head. */
+  collapseViewerSelection(): void;
   readViewerFindMatches(
     searchText: string,
     options: FindOptions
@@ -553,6 +558,14 @@ export interface PagedEditorRef {
 // =============================================================================
 // COMPONENT (module-scope helpers live in per-domain files — see imports)
 // =============================================================================
+
+/** Table commands with no revision to review, refused while suggesting. */
+const UNTRACKED_TABLE_COMMANDS: ReadonlySet<YrsEditorCommand['type']> = new Set<YrsEditorCommand['type']>([
+  'tableInsertColumn',
+  'tableDeleteColumn',
+  'tableMergeCells',
+  'tableSplitCell',
+]);
 
 /**
  * PagedEditor - Main paginated editing component.
@@ -1420,19 +1433,23 @@ const PagedEditorComponent = forwardRef<PagedEditorRef, PagedEditorProps>(
             const target = currentYrsTableTarget(session);
             if (!target) return false;
             session.setCellBorders(target.range, command.borders);
+          } else if (command.type === 'tableToggleHeaderRow') {
+            const target = currentYrsTableTarget(session);
+            const context = currentYrsTableContext(session);
+            if (!target || !context) return false;
+            session.setTableHeaderRows(
+              { story: target.focused.story, tableIndex: target.focused.tableIndex },
+              toggledHeaderRows(context)
+            );
           } else if (command.type === 'tableProperties') {
             const target = currentYrsTableTarget(session);
             if (!target) return false;
-            if (
-              !setYrsTableProperty(
-                session,
-                { story: target.focused.story, tableIndex: target.focused.tableIndex },
-                'tblPr',
-                command.properties
-              )
-            ) {
-              return false;
-            }
+            const { width, ...properties } = command.properties;
+            // The dialog takes any number, a file only whole ones.
+            session.setTableProperties(
+              { story: target.focused.story, tableIndex: target.focused.tableIndex },
+              { ...properties, ...(width === undefined ? {} : { width: width && Math.max(0, Math.round(width)) }) }
+            );
           } else if (command.type === 'tableRowHeight') {
             const table = positionProjection.tableAtStart(command.pmStart);
             if (!table || command.deltaTwips === 0) return false;
@@ -1465,26 +1482,27 @@ const PagedEditorComponent = forwardRef<PagedEditorRef, PagedEditorProps>(
             for (const target of targets) {
               session.setColumnWidth(target.at, target.widthTwips);
             }
-            setYrsTableProperty(
-              session,
+            session.setTableProperties(
               { story: targets[0].at.story, tableIndex: targets[0].at.tableIndex },
-              'tblPr',
               { tableLayout: 'fixed' }
             );
           } else {
+            if (structuralAuthor && UNTRACKED_TABLE_COMMANDS.has(command.type)) return false;
             const target = currentYrsTableTarget(session);
             if (!target) return false;
             const table = { story: target.focused.story, tableIndex: target.focused.tableIndex };
             const nearTable = yrsSelectionNearTable(session, table);
 
-            if (command.type === 'tableInsertRow') {
+            if (command.type === 'tableInsertRow' || command.type === 'tableInsertColumn') {
               const at = command.at ?? target.focused;
               session.setCellSelection({ anchor: at, head: at });
-              session.insertRow(at, command.side, structuralAuthor);
-            } else if (command.type === 'tableInsertColumn') {
-              const at = command.at ?? target.focused;
-              session.setCellSelection({ anchor: at, head: at });
-              session.insertColumn(at, command.side);
+              try {
+                if (command.type === 'tableInsertRow') session.insertRow(at, command.side, structuralAuthor);
+                else session.insertColumn(at, command.side);
+              } catch (error) {
+                if (isLockedContentRefusal(error)) session.setCellSelection(target.range);
+                throw error;
+              }
             } else if (command.type === 'tableDeleteRow') {
               const receipt = session.deleteRow(target.range, structuralAuthor);
               if (receipt.deletedTable) {
@@ -1502,8 +1520,8 @@ const PagedEditorComponent = forwardRef<PagedEditorRef, PagedEditorProps>(
                 setYrsSelectionInCell(session, surviving);
               }
             } else if (command.type === 'tableDelete') {
-              session.deleteTable(table);
-              if (nearTable) session.setSelection(nearTable);
+              const receipt = session.deleteTable(table, structuralAuthor);
+              if (receipt.deletedTable && nearTable) session.setSelection(nearTable);
             } else if (command.type === 'tableMergeCells') {
               if (
                 target.range.anchor.row === target.range.head.row &&
@@ -1518,6 +1536,8 @@ const PagedEditorComponent = forwardRef<PagedEditorRef, PagedEditorProps>(
               session.splitCell(target.focused, command.rows, command.columns);
             } else if (command.type === 'tableCellShading') {
               session.setCellShading(target.range, command.color);
+            } else if (command.type === 'tableCellTextDirection') {
+              if (!setYrsCellTextDirection(session, command.direction)) return false;
             } else {
               const range = yrsTableSelectionRange(session, target.focused, command.target);
               if (!range) return false;
@@ -1535,6 +1555,7 @@ const PagedEditorComponent = forwardRef<PagedEditorRef, PagedEditorProps>(
           );
           return true;
         } catch (error) {
+          if (isLockedContentRefusal(error)) return false;
           yrsCore.publishDirectInput();
           handleYrsStateChange(yrsInputRef.current?.displaySelection() ?? displaySelection, true);
           throw error;
