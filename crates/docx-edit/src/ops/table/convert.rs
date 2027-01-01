@@ -473,8 +473,12 @@ impl EditingDoc {
         let id = emptied.first().and_then(|cell| cell.rsplit_once(":r"));
         replaced.extend(id.map(|(table, _)| Any::from(table)));
         let replaced = to_any_array(replaced);
-        for paragraph in &mut paragraphs {
-            if let StoryInsert::Embed(entries) = &mut paragraph.mark.chunk.insert {
+        // The ends say where the whole text stands.
+        let last = paragraphs.len().saturating_sub(1);
+        for at in BTreeSet::from([0, last]) {
+            if let Some(paragraph) = paragraphs.get_mut(at)
+                && let StoryInsert::Embed(entries) = &mut paragraph.mark.chunk.insert
+            {
                 entries.push((REPLACED_BLOCKS.to_owned(), replaced.clone()));
             }
         }
