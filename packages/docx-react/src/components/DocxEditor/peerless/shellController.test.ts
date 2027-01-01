@@ -1062,12 +1062,14 @@ test('table border actions submit hybrid presets and pen state', async () => {
     payload: { borders: { left: { style: 'double', size: 6, color: { rgb: '00FF00' } } } } });
   expect(await controller.commands.store.execute('tableAction', 'borderTop')).toMatchObject({ ok: true });
   expect((submit.mock.calls.at(-1) as unknown[])[0]).toEqual({ kind: 'setTableBorders', payload: { borders: { top: wide } } });
-  const grid = { style: 'single', size: 4, color: { rgb: '000000' } };
-  expect(await controller.commands.store.execute('tableAction', { type: 'applyTableStyle', styleId: 'TableGrid' })).toMatchObject({ ok: true });
-  expect((submit.mock.calls.at(-1) as unknown[])[0]).toEqual({ kind: 'setTableBorders', payload: { borders: all(grid) } });
+  for (const styleId of ['TableGrid', null]) {
+    expect(await controller.commands.store.execute('tableAction', { type: 'applyTableStyle', styleId })).toMatchObject({ ok: true });
+    expect((submit.mock.calls.at(-1) as unknown[])[0]).toEqual({ kind: 'setTableProperties', payload: { op: 'patch', patch: { styleId } } });
+  }
+  expect(await controller.commands.store.execute('tableAction', { type: 'tableProperties', props: { look: { firstRow: false } } })).toMatchObject({ ok: true });
+  expect((submit.mock.calls.at(-1) as unknown[])[0]).toEqual({ kind: 'setTableProperties', payload: { op: 'patch', patch: { look: { firstRow: false } } } });
   submit.mockClear();
-  expect(await controller.commands.store.execute('tableAction', { type: 'applyTableStyle', styleId: 'TableNormal' })).toMatchObject({ ok: true, status: 'noop' });
-  expect(await controller.commands.store.execute('tableAction', { type: 'applyTableStyle', styleId: 'MissingStyle' })).toMatchObject({ ok: true, status: 'noop' });
+  expect(await controller.commands.store.execute('tableAction', { type: 'applyTableStyle', styleId: '' })).toMatchObject({ ok: false, failure: { code: 'invalid-arguments' } });
   expect(submit).not.toHaveBeenCalled();
   const current = viewStore.getSnapshot();
   viewStore.acceptWorkerState(current.identity, { ...current, epoch: 1, selection: null,

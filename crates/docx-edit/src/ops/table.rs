@@ -30,6 +30,8 @@ use crate::{
     out_len, revision_value, story_ref,
 };
 
+pub(crate) mod style;
+
 const TR_INS: &str = "trIns";
 const TR_DEL: &str = "trDel";
 
@@ -321,9 +323,17 @@ fn read_table<T: ReadTxn>(map: &MapRef, txn: &T) -> OpResult<TableData> {
         Out::Any(value) => Ok(value),
         _ => Err(invalid(format!("table is missing {key}"))),
     };
-    let tbl_pr = any_map(&plain(payload.tbl_pr, "tblPr")?, "tblPr")?;
-    let grid = any_array(&plain(payload.grid, "grid")?, "grid")?;
-    let row_values = any_array(&plain(payload.rows, "rows")?, "rows")?;
+    table_data(
+        &plain(payload.tbl_pr, "tblPr")?,
+        &plain(payload.grid, "grid")?,
+        &plain(payload.rows, "rows")?,
+    )
+}
+
+fn table_data(tbl_pr: &Any, grid: &Any, rows: &Any) -> OpResult<TableData> {
+    let tbl_pr = any_map(tbl_pr, "tblPr")?;
+    let grid = any_array(grid, "grid")?;
+    let row_values = any_array(rows, "rows")?;
     if row_values.is_empty() {
         return Err(invalid("table must contain at least one row"));
     }
@@ -2597,6 +2607,18 @@ impl EditingDoc {
         ))
     }
 
+    /// Every style option of `locator`'s table, as its own look or else that of its style sets it.
+    pub fn table_look(&self, locator: &TableLocator) -> OpResult<Value> {
+        let tbl_pr = match self.table_payload(locator)?.remove("tblPr") {
+            Some(Any::Map(tbl_pr)) => tbl_pr,
+            _ => Arc::default(),
+        };
+        Ok(style::table_look(
+            &tbl_pr,
+            self.source_metadata().as_deref(),
+        ))
+    }
+
     /// The rows of `locator`'s table that a bookmark, comment, field or permission with an end in
     /// one of them covers beyond that row, and all rows when an end sits between two rows.
     /// Read from the source package, so ranges made since it was opened do not count.
@@ -3897,6 +3919,8 @@ impl EditingDoc {
                     turn_off_no_wrap(&mut cell.tc_pr, inherited);
                 } else if key == "noWrap" && matches!(value, Any::Null | Any::Undefined) {
                     clear_no_wrap(&mut cell.tc_pr);
+                } else if key == "backgroundColor" && matches!(value, Any::Null | Any::Undefined) {
+                    style::clear_fill(&mut cell.tc_pr, &data.tbl_pr);
                 } else if matches!(value, Any::Null | Any::Undefined) {
                     cell.tc_pr.remove(key);
                 } else if key == "margins" && matches!(value, Any::Map(_)) {
@@ -4561,6 +4585,12 @@ impl EditingDoc {
                 "caption" | "description" => {
                     matches!(value, Any::Null | Any::Undefined | Any::String(_))
                 }
+                "look" => style::valid_look(value),
+                "styleId" => match value {
+                    Any::Null | Any::Undefined => true,
+                    Any::String(id) => !id.is_empty(),
+                    _ => false,
+                },
                 _ => false,
             };
             if !valid {
@@ -4573,8 +4603,24 @@ impl EditingDoc {
         let (_, table, _) = self.table_to_change(&txn, locator)?;
         let mut data = read_table(&table, &txn)?;
         let before = data.tbl_pr.clone();
+        let restyled = patch.contains_key("styleId") || patch.contains_key("look");
+        let source = self.source_metadata();
+        if restyled {
+            style::release_style(&mut data, source.as_deref())?;
+        }
+        if let Some(style_id) = patch.get("styleId") {
+            let source = source
+                .as_deref()
+                .ok_or_else(|| invalid("the styles of the document are not loaded"))?;
+            style::change_style(&mut data, style_id, source, (&txn, &table))?;
+        }
         for (key, value) in patch {
             match (key.as_str(), value) {
+                ("styleId", _) => {}
+                ("look", _) => {
+                    let look = style::merged_look(&data.tbl_pr, value, source.as_deref());
+                    data.tbl_pr.insert(key.clone(), look);
+                }
                 ("indent" | "caption" | "description", Any::Null | Any::Undefined) => {
                     set_own_table_property(&mut data.tbl_pr, key, None);
                 }
@@ -4605,7 +4651,9 @@ impl EditingDoc {
                 data.tbl_pr.insert("width".to_owned(), width.clone());
             }
         }
-        if data.tbl_pr != before {
+        if restyled {
+            write_table(&mut txn, &table, &data);
+        } else if data.tbl_pr != before {
             table.insert(&mut txn, "tblPr", to_any_map(data.tbl_pr.clone()));
         }
         receipt(

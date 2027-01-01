@@ -17,6 +17,8 @@ const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const RELATIONSHIPS = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const NUMBERING_RELATIONSHIP = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering';
 const NUMBERING_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml';
+const STYLES_RELATIONSHIP = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles';
+const STYLES_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml';
 const XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 /** The `w:name` prefix of the `w:abstractNum` a save writes for a created list, before its key. */
 const CARRIER = 'betteroffice-list:';
@@ -208,7 +210,7 @@ export function savedListDefinitionIds(
 }
 
 const decode = (bytes: Uint8Array | undefined) => (bytes === undefined ? undefined : new TextDecoder().decode(bytes));
-const escapeXml = (value: string) =>
+export const escapeXml = (value: string) =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const unescapeXml = (value: string) =>
   value.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (entity, name: string) => {
@@ -435,8 +437,8 @@ export function resolvedRelationshipTarget(owner: string, target: string): strin
 const relationshipsIn = (xml: string | undefined, path: string): Relationship[] =>
   xml === undefined ? [] : [...parseRelationshipsXmlWithRust(xml, path).values()];
 
-/** Where the numbering part of the package `parts` is, or goes, and the relationships that name parts of the main document. */
-function numberingPart(parts: Readonly<Record<string, Uint8Array>>) {
+/** Where the part `name` of the main document of the package `parts` is, or goes, and the relationships that name parts of that document. */
+function documentPart(parts: Readonly<Record<string, Uint8Array>>, name: 'numbering' | 'styles') {
   const mainTarget = relationshipsIn(decode(parts['_rels/.rels']), '_rels/.rels')
     .find(relationship => relationship.type.endsWith('/officeDocument'))?.target;
   const main = mainTarget === undefined ? 'word/document.xml' : resolvedRelationshipTarget('_rels/.rels', mainTarget);
@@ -444,11 +446,13 @@ function numberingPart(parts: Readonly<Record<string, Uint8Array>>) {
   const relationshipsPath = `${folder}_rels/${main.slice(folder.length)}.rels`;
   const relationships = decode(parts[relationshipsPath]);
   const listed = relationshipsIn(relationships, relationshipsPath);
-  const related = listed.find(relationship => relationship.type.endsWith('/numbering') && relationship.targetMode !== 'External');
+  const related = listed.find(relationship => relationship.type.endsWith(`/${name}`) && relationship.targetMode !== 'External');
   const target = related?.target;
-  const path = target === undefined ? `${folder}numbering.xml` : resolvedRelationshipTarget(relationshipsPath, target);
+  const path = target === undefined ? `${folder}${name}.xml` : resolvedRelationshipTarget(relationshipsPath, target);
   return { folder, relationshipsPath, relationships, ids: listed.map(relationship => relationship.id), related: related !== undefined, path };
 }
+
+const numberingPart = (parts: Readonly<Record<string, Uint8Array>>) => documentPart(parts, 'numbering');
 
 /** The numIds and abstractNumIds of a numbering part. */
 interface NumberingIds {
@@ -697,8 +701,26 @@ export function writeListDefinitionParts(parts: Record<string, Uint8Array>, defi
   const source = decode(parts[located.path]);
   const written = numberingWithListDefinitions(source, definitions);
   if (written === source) return false;
+  writeDocumentPart(parts, located, written, NUMBERING_RELATIONSHIP, NUMBERING_CONTENT_TYPE);
+  return true;
+}
+
+/** Writes `xml` as the styles part of the main document of the package `parts`, as the one it gets from `write`. */
+export function writeStylesPart(parts: Record<string, Uint8Array>, write: (xml: string) => string): void {
+  // The engine reads the styles from this place only.
+  const located = { ...documentPart(parts, 'styles'), path: 'word/styles.xml' };
+  // Without defaults of its own a part stands for those of Word, as a file without the part does.
+  const source = decode(parts[located.path]) ?? `${XML_DECLARATION}<w:styles xmlns:w="${W}"></w:styles>`;
+  writeDocumentPart(parts, located, write(source), STYLES_RELATIONSHIP, STYLES_CONTENT_TYPE);
+}
+
+/** Writes the part `located` names, with its relationship and content type where the package lacks them. */
+function writeDocumentPart(
+  parts: Record<string, Uint8Array>, located: ReturnType<typeof documentPart>, xml: string, relationshipType: string, contentType: string
+): void {
+  const created = parts[located.path] === undefined;
   const encoder = new TextEncoder();
-  parts[located.path] = encoder.encode(written);
+  parts[located.path] = encoder.encode(xml);
   if (!located.related) {
     const relationships = located.relationships ?? `${XML_DECLARATION}<Relationships xmlns="${RELATIONSHIPS}"></Relationships>`;
     const taken = new Set([
@@ -707,16 +729,15 @@ export function writeListDefinitionParts(parts: Record<string, Uint8Array>, defi
     ]);
     let next = 1;
     while (taken.has(`rId${next}`)) next += 1;
-    const target = escapeXml(located.path.slice(located.folder.length));
+    const target = escapeXml(located.path.startsWith(located.folder) ? located.path.slice(located.folder.length) : `/${located.path}`);
     parts[located.relationshipsPath] = encoder.encode(appendToRoot(relationships, 'Relationships', prefix =>
-      `<${prefix}Relationship Id="rId${next}" Type="${NUMBERING_RELATIONSHIP}" Target="${target}"/>`));
+      `<${prefix}Relationship Id="rId${next}" Type="${relationshipType}" Target="${target}"/>`));
   }
   const types = decode(parts['[Content_Types].xml']);
   const named = `/${located.path}`.toLowerCase();
-  if (source === undefined && types !== undefined &&
+  if (created && types !== undefined &&
     !startTags(types, 'Override').some(tag => attributeOf(tag, 'PartName')?.toLowerCase() === named)) {
     parts['[Content_Types].xml'] = encoder.encode(appendToRoot(types, 'Types', prefix =>
-      `<${prefix}Override PartName="/${escapeXml(located.path)}" ContentType="${NUMBERING_CONTENT_TYPE}"/>`));
+      `<${prefix}Override PartName="/${escapeXml(located.path)}" ContentType="${contentType}"/>`));
   }
-  return true;
 }

@@ -45,7 +45,9 @@ import {
 import {
   createdListReferences, plannedListDefinitions, RelationshipTargetError, resolvedRelationshipTarget, withCreatedListIds,
   writeListDefinitionParts,
+  writeStylesPart,
 } from './listDefinitionSave';
+import { missingTableStyles, withStyle } from './tableStyleSave';
 
 /** A saved paragraph's session anchor and the persisted anchor that resolves to it once reopened. */
 export interface DocxSavedParagraph {
@@ -920,6 +922,12 @@ async function writeSessionSaveInternal(
   if (lists.length) {
     const parts = unzipContainer(bytes);
     if (writeListDefinitionParts(parts, lists)) bytes = rezipContainer(parts);
+  }
+  const tableStyles = missingTableStyles(document, storyBlocks(output));
+  if (tableStyles.length) {
+    const parts = unzipContainer(bytes);
+    writeStylesPart(parts, xml => tableStyles.reduce((styles, [styleId, definition]) => withStyle(styles, styleId, definition), xml));
+    bytes = rezipContainer(parts);
   }
   engineProgress();
   const held = session.writtenParagraphIds(bytes);

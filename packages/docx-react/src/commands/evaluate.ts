@@ -461,7 +461,7 @@ function validTableAction(value: unknown): boolean {
     case 'columnWidth':
       return finite(value.width) && value.width > 0;
     case 'applyTableStyle':
-      return nonEmpty(value.styleId);
+      return value.styleId === null || nonEmpty(value.styleId);
     default:
       return true;
   }
@@ -736,6 +736,9 @@ function evaluate<K extends DocxCommandId>(
                   ...(table.cellVerticalAlign ? { cellVerticalAlign: table.cellVerticalAlign } : {}),
                   ...(table.cellDiagonals ? { cellDiagonals: table.cellDiagonals } : {}),
                   ...(table.cellTextDirection === undefined ? {} : { cellTextDirection: table.cellTextDirection }),
+                  ...(table.tableStyleId === undefined ? {} : { tableStyleId: table.tableStyleId }),
+                  ...(table.tableLook === undefined ? {} : { tableLook: table.tableLook }),
+                  ...(table.tableStyles === undefined ? {} : { tableStyles: table.tableStyles }),
                 }
               : null
             : undefined,

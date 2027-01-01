@@ -266,7 +266,8 @@ fn metadata_edits(
     let after = patch.after["tblPr"].as_object()?;
     let mut properties = BTreeSet::new();
     for key in before.keys().chain(after.keys()) {
-        if before.get(key) == after.get(key) {
+        // The file has nothing for the note that the style was replaced.
+        if before.get(key) == after.get(key) || key == "_restyled" {
             continue;
         }
         if key == "_originalFormatting" {
