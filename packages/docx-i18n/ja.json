@@ -378,6 +378,7 @@
       "semicolon": "セミコロン",
       "other": "その他の文字",
       "character": "文字",
+      "characterHint": "テキストに使用できる文字を 1 文字入力してください。",
       "nestedTables": "セル内の表も変換する"
     },
     "tableSort": {

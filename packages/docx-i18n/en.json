@@ -378,6 +378,7 @@
       "semicolon": "Semicolon",
       "other": "Other character",
       "character": "Character",
+      "characterHint": "Enter one character that text can contain.",
       "nestedTables": "Convert tables inside cells too"
     },
     "tableSort": {

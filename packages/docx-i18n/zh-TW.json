@@ -378,6 +378,7 @@
       "semicolon": "分號",
       "other": "其他字元",
       "character": "字元",
+      "characterHint": "請輸入一個文字中可以使用的字元。",
       "nestedTables": "同時轉換儲存格內的表格"
     },
     "tableSort": {

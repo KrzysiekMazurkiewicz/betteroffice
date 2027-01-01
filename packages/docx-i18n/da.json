@@ -378,6 +378,7 @@
       "semicolon": "Semikolon",
       "other": "Andet tegn",
       "character": "Tegn",
+      "characterHint": "Angiv ét tegn, som kan stå i tekst.",
       "nestedTables": "Konvertér også tabeller i celler"
     },
     "tableSort": {

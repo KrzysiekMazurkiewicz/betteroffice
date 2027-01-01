@@ -14,13 +14,14 @@ use super::{
     TableReceipt, anchors, insert_chunk, merged_comments, read_table, receipt, remove_story_exact,
     story_chunk, to_any_array,
 };
-use crate::format::PROTECTED_ATTRS;
+use crate::format::{PROTECTED_ATTRS, STRUCTURAL_ATTRS};
 use crate::identity::IdAllocator;
 use crate::list_definitions::numbered_level;
 use crate::op::{OpError, OpResult};
 use crate::ops::{After, bookmarks::BOOKMARKS, remove_units, snapshot_range, utf16_len};
 use crate::segments::is_block_embed;
 use crate::sticky_positions::{sticky_index, sticky_offset};
+use crate::structured::source::TableLayout;
 use crate::{
     EditCtx, EditingDoc, KIND_KEY, PARA_ID, PILCROW_KIND, PPR_CHANGE, PPR_DEL, PPR_INS,
     ParagraphIdOrigin, RAW_INLINES, insertion_attrs, is_identity_key, map_string, out_len,
@@ -154,12 +155,12 @@ impl Paragraph {
         if let Some(near) =
             (self.content.iter().rev().find(text)).or_else(|| next.content.iter().find(text))
         {
-            let format = near.chunk.attrs.iter();
-            attrs.extend(
-                format
-                    .filter(|(key, _)| !PROTECTED_ATTRS.contains(&key.as_ref()))
-                    .map(|(key, value)| (key.clone(), value.clone())),
-            );
+            // Only the look: the separator belongs to no field, link or tracked change.
+            let format = (near.chunk.attrs.iter()).filter(|(key, _)| {
+                !PROTECTED_ATTRS.contains(&key.as_ref())
+                    && !STRUCTURAL_ATTRS.contains(&key.as_ref())
+            });
+            attrs.extend(format.map(|(key, value)| (key.clone(), value.clone())));
         }
         self.content.push(Piece {
             chunk: StoryChunk {
@@ -461,6 +462,16 @@ impl EditingDoc {
         let mut paragraphs = unrolling.table(&txn, &table)?;
         let emptied = unrolling.emptied;
         let stories: HashSet<&str> = emptied.iter().map(String::as_str).collect();
+        // Also in a nested table that stays whole, which is saved anew in its other place.
+        let inside = |id: &str| {
+            let mut rest = emptied
+                .iter()
+                .filter_map(|cell| id.strip_prefix(cell.as_str()));
+            rest.any(|rest| rest.is_empty() || rest.starts_with(':'))
+        };
+        if self.source_table(inside, |table| table.revisions) {
+            return Err(refused("pending-revisions"));
+        }
         if holds_raw_marks(&txn, &stories)
             || self.source_holds_more(&stories)
             || (emptied.first()).is_some_and(|cell| field_spans_table(&txn, &parent, cell))
@@ -499,22 +510,32 @@ impl EditingDoc {
     /// Whether the source of the cells `stories` holds content they do not: XML between their
     /// paragraphs, bookmarks between the cells, or anything in a cell that a vertical merge hides.
     fn source_holds_more(&self, stories: &HashSet<&str>) -> bool {
-        let Some(source) = self.source_metadata() else {
-            return false;
-        };
-        let provenance = &source.read().provenance;
-        let cells = |table: &crate::structured::source::TableLayout, hidden: bool| {
-            let mut cells = table.rows.iter().flat_map(|row| &row.cells);
-            cells.any(|cell| match &cell.story {
-                Some(story) => !hidden && stories.contains(story.as_str()),
-                None => hidden && (cell.content || cell.hides),
+        let raw = self.source_metadata().is_some_and(|source| {
+            let blocks = &source.read().provenance.raw_blocks;
+            stories.iter().any(|story| blocks.contains_key(*story))
+        });
+        raw || self.source_table(
+            |id| stories.contains(id),
+            |table| {
+                let mut cells = table.rows.iter().flat_map(|row| &row.cells);
+                table.bookmarks
+                    || cells.any(|cell| cell.story.is_none() && (cell.content || cell.hides))
+            },
+        )
+    }
+
+    /// Whether `holds` for the source of a table that has one of the cell stories `of`.
+    fn source_table(
+        &self,
+        of: impl Fn(&str) -> bool,
+        holds: impl Fn(&TableLayout) -> bool,
+    ) -> bool {
+        self.source_metadata().is_some_and(|source| {
+            source.read().provenance.tables.values().any(|table| {
+                let mut cells = table.rows.iter().flat_map(|row| &row.cells);
+                cells.any(|cell| cell.story.as_deref().is_some_and(&of)) && holds(table)
             })
-        };
-        stories
-            .iter()
-            .any(|story| provenance.raw_blocks.contains_key(*story))
-            || (provenance.tables.values())
-                .any(|table| (table.bookmarks || cells(table, true)) && cells(table, false))
+        })
     }
 
     /// Writes `paragraphs` at `at` of `story` under new ids, which it returns with where the
@@ -747,6 +768,29 @@ mod tests {
     }
 
     #[test]
+    fn a_separator_stands_outside_the_result_of_a_field_beside_it() {
+        let char = |kind: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
+        let field = format!(
+            "<w:p>{}<w:r><w:instrText> REF total </w:instrText></w:r>{}<w:r><w:rPr><w:b/></w:rPr><w:t>12</w:t></w:r>{}</w:p>",
+            char("begin"),
+            char("separate"),
+            char("end")
+        );
+        for cells in [
+            tc("", "<w:p/>") + &tc("", &field),
+            tc("", &field) + &tc("", "<w:p/>"),
+        ] {
+            let doc = doc(&(tbl(&[cells]) + &p("End")));
+            convert(&doc, ";", true).unwrap();
+            let segments = doc.story_segments("body").unwrap();
+            let separator = segments.iter().find(
+                |segment| matches!(&segment.content, SegmentContent::Text(text) if text == ";"),
+            );
+            assert!(!separator.unwrap().attributes.contains_key("fieldResult"));
+        }
+    }
+
+    #[test]
     fn a_conversion_removes_its_own_table_after_a_content_control() {
         let cells = |first: &str| tbl(&[tc("", first) + &tc("", &p("x"))]);
         let body = cells(&(block_control("in") + &p("after"))) + &p("Mid") + &p("End");
@@ -851,7 +895,26 @@ mod tests {
             r#"<w:tblPr><w:tblPrChange {by}><w:tblPr><w:jc w:val="center"/></w:tblPr></w:tblPrChange></w:tblPr>"#
         );
         let plain = tbl(&[tc("", &p("a")) + &tc("", &p("b"))]);
+        let grid = format!(
+            r#"<w:tblGridChange w:id="9"><w:tblGrid><w:gridCol w:w="1500"/></w:tblGrid></w:tblGridChange></w:tblGrid>"#
+        );
+        let exceptions = format!(
+            "<w:tblPrEx><w:tblPrExChange {by}><w:tblPrEx><w:jc w:val=\"center\"/></w:tblPrEx></w:tblPrExChange></w:tblPrEx>"
+        );
+        let hidden = tbl(&[
+            tc(r#"<w:vMerge w:val="restart"/>"#, &p("a")) + &tc("", &p("b")),
+            tc(&format!("<w:vMerge/>{cell}"), "<w:p/>") + &tc("", &p("c")),
+        ]);
+        let nested = plain.replace("</w:tblGrid>", &grid) + &p("z");
+        let nested = tbl(&[tc("", &nested) + &tc("", &p("b"))]);
+        let kept = doc(&(nested.clone() + &p("End")));
+        let error = convert(&kept, "paragraph", false).unwrap_err().to_string();
+        assert!(error.ends_with("pending-revisions"), "{error}");
         for changed in [
+            plain.replace("</w:tblGrid>", &grid),
+            plain.replace("<w:tr>", &format!("<w:tr>{exceptions}")),
+            nested.clone(),
+            hidden,
             tbl(&[tc(&cell, &p("a")) + &tc("", &p("b"))]),
             plain.replace("<w:tr>", &format!("<w:tr>{row}")),
             plain.replace("<w:tblGrid>", &format!("{table}<w:tblGrid>")),

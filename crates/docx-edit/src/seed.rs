@@ -8339,6 +8339,25 @@ fn holds_more_than_blanks(blocks: Option<&Value>) -> bool {
     })
 }
 
+/// Whether a tracked change stands where the table payload does not show it. `layout` tells which
+/// cells of `table` a vertical merge hides.
+fn has_hidden_revisions(table: &Value, layout: &[RowLayout]) -> bool {
+    let changed = |cell: &Value| {
+        !array(field(Some(cell), "propertyChanges")).is_empty()
+            || field(Some(cell), "structuralChange").is_some_and(|change| !change.is_null())
+    };
+    field(Some(table), "unreadRevisions") == Some(&Value::Bool(true))
+        || array(field(Some(table), "rows"))
+            .iter()
+            .zip(layout)
+            .any(|(row, places)| {
+                array(field(Some(row), "cells"))
+                    .iter()
+                    .zip(&places.cells)
+                    .any(|(cell, place)| place.story.is_none() && changed(cell))
+            })
+}
+
 /// Where each source cell of `table` sits on its grid, with the cell story seeding made for it.
 fn table_layout(table: &Value, story_id: &str, table_index: usize) -> TableLayout {
     let sources = source_cells(table);
@@ -8396,8 +8415,9 @@ fn table_layout(table: &Value, story_id: &str, table_index: usize) -> TableLayou
         .collect();
     TableLayout {
         grid_columns,
-        rows,
         bookmarks: has_boundary_bookmarks(table),
+        revisions: has_hidden_revisions(table, &rows),
+        rows,
     }
 }
 

@@ -378,6 +378,7 @@
       "semicolon": "세미콜론",
       "other": "기타 문자",
       "character": "문자",
+      "characterHint": "텍스트에 사용할 수 있는 문자 하나를 입력하세요.",
       "nestedTables": "셀 안의 표도 변환"
     },
     "tableSort": {

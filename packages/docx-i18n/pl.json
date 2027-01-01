@@ -378,6 +378,7 @@
       "semicolon": "Średnik",
       "other": "Inny znak",
       "character": "Znak",
+      "characterHint": "Wpisz jeden znak, który może wystąpić w tekście.",
       "nestedTables": "Konwertuj też tabele w komórkach"
     },
     "tableSort": {

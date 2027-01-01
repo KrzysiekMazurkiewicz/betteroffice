@@ -378,6 +378,7 @@
       "semicolon": "Punto y coma",
       "other": "Otro carácter",
       "character": "Carácter",
+      "characterHint": "Escriba un carácter que pueda aparecer en el texto.",
       "nestedTables": "Convertir también las tablas dentro de las celdas"
     },
     "tableSort": {

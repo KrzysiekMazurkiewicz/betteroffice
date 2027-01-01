@@ -378,6 +378,7 @@
       "semicolon": "Titik koma",
       "other": "Karakter lain",
       "character": "Karakter",
+      "characterHint": "Masukkan satu karakter yang dapat ada dalam teks.",
       "nestedTables": "Konversi juga tabel di dalam sel"
     },
     "tableSort": {

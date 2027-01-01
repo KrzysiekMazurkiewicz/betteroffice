@@ -378,6 +378,7 @@
       "semicolon": "Punto e virgola",
       "other": "Altro carattere",
       "character": "Carattere",
+      "characterHint": "Immetti un carattere che può comparire nel testo.",
       "nestedTables": "Converti anche le tabelle nelle celle"
     },
     "tableSort": {

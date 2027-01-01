@@ -378,6 +378,7 @@
       "semicolon": "Semikolon",
       "other": "Anderes Zeichen",
       "character": "Zeichen",
+      "characterHint": "Geben Sie ein Zeichen ein, das im Text stehen kann.",
       "nestedTables": "Auch Tabellen in Zellen umwandeln"
     },
     "tableSort": {

@@ -203,6 +203,10 @@ pub(crate) struct TableLayout {
     /// Bookmark boundaries stand between its rows or cells.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bookmarks: bool,
+    /// Tracked changes stand where the table payload does not show them: in its grid, in the
+    /// exceptions of a row, or in the properties of a cell that a vertical merge hides.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub revisions: bool,
 }
 
 impl TableLayout {

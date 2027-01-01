@@ -378,6 +378,7 @@
       "semicolon": "Noktalı virgül",
       "other": "Başka karakter",
       "character": "Karakter",
+      "characterHint": "Metinde bulunabilecek tek bir karakter girin.",
       "nestedTables": "Hücrelerin içindeki tabloları da dönüştür"
     },
     "tableSort": {

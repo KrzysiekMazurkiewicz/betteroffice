@@ -378,6 +378,7 @@
       "semicolon": "נקודה-פסיק",
       "other": "תו אחר",
       "character": "תו",
+      "characterHint": "יש להזין תו אחד שיכול להופיע בטקסט.",
       "nestedTables": "המר גם טבלאות שבתוך תאים"
     },
     "tableSort": {

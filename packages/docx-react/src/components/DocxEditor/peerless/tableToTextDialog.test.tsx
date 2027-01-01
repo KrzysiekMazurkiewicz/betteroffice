@@ -65,10 +65,14 @@ test('waits for one character', async () => {
   for (const wrong of ['', '--', '\uFFFF']) {
     change('Character', wrong);
     await apply();
-    expect(form.getByLabelText('Character').getAttribute('aria-invalid')).toBe('true');
+    const input = form.getByLabelText('Character');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(input.getAttribute('aria-describedby')!)!.textContent).toBe('Enter one character that text can contain.');
   }
   expect(execute).not.toHaveBeenCalled();
   change('Character', '|');
+  expect(form.getByLabelText('Character').getAttribute('aria-describedby')).toBeNull();
+  expect(form.queryByText('Enter one character that text can contain.')).toBeNull();
   expect(await apply()).toEqual({ type: 'convertToText', separator: '|' });
 });
 

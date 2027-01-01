@@ -378,6 +378,7 @@
       "semicolon": "Dấu chấm phẩy",
       "other": "Ký tự khác",
       "character": "Ký tự",
+      "characterHint": "Nhập một ký tự có thể có trong văn bản.",
       "nestedTables": "Chuyển cả các bảng nằm trong ô"
     },
     "tableSort": {

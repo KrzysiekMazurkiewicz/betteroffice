@@ -22,6 +22,8 @@ const buttonStyle: CSSProperties = {
   backgroundColor: 'var(--doc-surface)', color: 'var(--doc-text)', cursor: 'pointer', fontSize: 13,
 };
 
+const errorStyle: CSSProperties = { fontSize: 12, lineHeight: 1.5, color: 'var(--doc-error)' };
+
 /** Asks how to convert. It stays open with the reason when the document refuses. */
 function ConversionDialog({ title, valid, run, onClose, children }: {
   title: string;
@@ -64,7 +66,7 @@ function ConversionDialog({ title, valid, run, onClose, children }: {
         </div>
         <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
           {children}
-          {refusal && <div role="alert" style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--doc-error)' }}>{refusal}</div>}
+          {refusal && <div role="alert" style={errorStyle}>{refusal}</div>}
         </div>
         <div style={{ padding: '12px 20px 16px', borderTop: '1px solid var(--doc-border)', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button type="button" style={buttonStyle} onClick={onClose}>{t('common.cancel')}</button>
@@ -103,10 +105,12 @@ function useSeparator() {
         <div style={rowStyle}>
           <label htmlFor={`${id}-character`} style={labelStyle}>{t('dialogs.tableConversion.character')}</label>
           <input id={`${id}-character`} type="text" value={character} aria-invalid={separator === null || undefined}
+            aria-describedby={separator === null ? `${id}-hint` : undefined}
             style={separator === null ? { ...inputStyle, border: '1px solid var(--doc-error)' } : inputStyle}
             onFocus={(event) => event.target.select()} onChange={(event) => setCharacter(event.target.value)} />
         </div>
       )}
+      {separator === null && <div id={`${id}-hint`} style={errorStyle}>{t('dialogs.tableConversion.characterHint')}</div>}
     </>
   );
   return { separator, rows };

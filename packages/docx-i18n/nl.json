@@ -378,6 +378,7 @@
       "semicolon": "Puntkomma",
       "other": "Ander teken",
       "character": "Teken",
+      "characterHint": "Voer één teken in dat in tekst kan voorkomen.",
       "nestedTables": "Ook tabellen in cellen converteren"
     },
     "tableSort": {

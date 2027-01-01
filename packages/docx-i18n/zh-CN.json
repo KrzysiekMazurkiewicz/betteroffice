@@ -378,6 +378,7 @@
       "semicolon": "分号",
       "other": "其他字符",
       "character": "字符",
+      "characterHint": "请输入一个文本中可以使用的字符。",
       "nestedTables": "同时转换单元格内的表格"
     },
     "tableSort": {
