@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { conversionRefusal } from '../../commands/tableConversion';
+import { conversionRefusal, TABLE_TO_TEXT_REASONS, TEXT_TO_TABLE_REASONS } from '../../commands/tableConversion';
 import type { DocxCommandResult } from '../../commands/types';
 import { useTranslation } from '../../i18n';
 
@@ -17,14 +17,16 @@ const inputStyle: CSSProperties = {
   flex: 1, minWidth: 0, padding: '6px 8px', border: '1px solid var(--doc-border)', borderRadius: 4, fontSize: 13,
   backgroundColor: 'var(--doc-surface)', color: 'var(--doc-text)',
 };
+const invalidStyle: CSSProperties = { ...inputStyle, border: '1px solid var(--doc-error)' };
 const buttonStyle: CSSProperties = {
   padding: '6px 16px', border: '1px solid var(--doc-border)', borderRadius: 4,
   backgroundColor: 'var(--doc-surface)', color: 'var(--doc-text)', cursor: 'pointer', fontSize: 13,
 };
 
 /** Asks how to convert. It stays open with the reason when the document refuses. */
-function ConversionDialog({ title, valid, run, onClose, children }: {
+function ConversionDialog({ title, reasons, valid, run, onClose, children }: {
   title: string;
+  reasons: typeof TABLE_TO_TEXT_REASONS;
   valid: boolean;
   run(): Promise<DocxCommandResult>;
   onClose(): void;
@@ -48,7 +50,7 @@ function ConversionDialog({ title, valid, run, onClose, children }: {
     if (!shownRef.current) return;
     if (result.ok) return onClose();
     setRunning(false);
-    setRefusal(conversionRefusal(result.failure, t));
+    setRefusal(conversionRefusal(result.failure, reasons, t));
   };
   const disabled = running || !valid;
 
@@ -82,6 +84,7 @@ const SEPARATORS = [
   { value: ';', labelKey: 'dialogs.tableConversion.semicolon' },
   { value: 'other', labelKey: 'dialogs.tableConversion.other' },
 ] as const;
+const MAX_COLUMNS = 63;
 const ONE_CHARACTER = /^[^\p{Cc}\p{Cs}\uFFFE\uFFFF]$/u;
 
 /** What stands between two cells in text; `null` until the other character is typed. */
@@ -103,7 +106,7 @@ function useSeparator() {
         <div style={rowStyle}>
           <label htmlFor={`${id}-character`} style={labelStyle}>{t('dialogs.tableConversion.character')}</label>
           <input id={`${id}-character`} type="text" value={character} aria-invalid={separator === null || undefined}
-            style={separator === null ? { ...inputStyle, border: '1px solid var(--doc-error)' } : inputStyle}
+            style={separator === null ? invalidStyle : inputStyle}
             onFocus={(event) => event.target.select()} onChange={(event) => setCharacter(event.target.value)} />
         </div>
       )}
@@ -122,7 +125,7 @@ export function TableToTextDialog({ onApply, onClose }: {
   // Only a paragraph can hold a nested table, so any other separator unrolls them.
   const nested = separator === 'paragraph' ? { nestedTables } : {};
   return (
-    <ConversionDialog title={t('dialogs.tableConversion.toText')} valid={separator !== null} onClose={onClose}
+    <ConversionDialog title={t('dialogs.tableConversion.toText')} reasons={TABLE_TO_TEXT_REASONS} valid={separator !== null} onClose={onClose}
       run={() => onApply({ separator: separator!, ...nested })}>
       {rows}
       {separator === 'paragraph' && (
@@ -131,6 +134,30 @@ export function TableToTextDialog({ onApply, onClose }: {
           {t('dialogs.tableConversion.nestedTables')}
         </label>
       )}
+    </ConversionDialog>
+  );
+}
+
+export function TextToTableDialog({ onApply, onClose }: {
+  /** `columns` is left out when they are counted from the text. */
+  onApply(conversion: { separator: string; columns?: number }): Promise<DocxCommandResult>;
+  onClose(): void;
+}) {
+  const { t } = useTranslation();
+  const id = useId();
+  const { separator, rows } = useSeparator();
+  const [typed, setTyped] = useState('');
+  const columns = Number(typed);
+  const invalid = typed !== '' && !(Number.isInteger(columns) && columns >= 1 && columns <= MAX_COLUMNS);
+  return (
+    <ConversionDialog title={t('dialogs.tableConversion.toTable')} reasons={TEXT_TO_TABLE_REASONS} valid={separator !== null && !invalid} onClose={onClose}
+      run={() => onApply({ separator: separator!, ...(typed === '' ? {} : { columns }) })}>
+      {rows}
+      <div style={rowStyle}>
+        <label htmlFor={`${id}-columns`} style={labelStyle}>{t('dialogs.tableConversion.columns')}</label>
+        <input id={`${id}-columns`} type="number" min={1} max={MAX_COLUMNS} step={1} value={typed} placeholder={t('dialogs.tableConversion.automatic')}
+          aria-invalid={invalid || undefined} style={invalid ? invalidStyle : inputStyle} onChange={(event) => setTyped(event.target.value)} />
+      </div>
     </ConversionDialog>
   );
 }
