@@ -8300,7 +8300,7 @@ fn has_content(value: &Value) -> bool {
     }
 }
 
-/// Whether the blocks of a cell are more than empty paragraphs: also references, bookmarks,
+/// Whether the blocks of a cell are more than paragraphs without text: also references, bookmarks,
 /// comment ranges, tracked changes and raw XML.
 fn holds_more_than_blanks(blocks: Option<&Value>) -> bool {
     let has = |value: &Value, key: &str| {
@@ -8315,9 +8315,13 @@ fn holds_more_than_blanks(blocks: Option<&Value>) -> bool {
             || ["propertyChanges", "pPrIns", "pPrDel"]
                 .iter()
                 .any(|key| has(block, key))
-            || array(block.get("content"))
-                .iter()
-                .any(|item| string(item.get("type")) != Some("run") || has(item, "content"))
+            || array(block.get("content")).iter().any(|item| {
+                string(item.get("type")) != Some("run")
+                    || array(item.get("content")).iter().any(|part| {
+                        string(part.get("type")) != Some("text")
+                            || string(part.get("text")) != Some("")
+                    })
+            })
     })
 }
 

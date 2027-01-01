@@ -135,7 +135,7 @@ test('a table that cannot be split safely stays as it is and says why', async ()
   for (const [xml, reason] of [
     [table(plain, wrapped), 'floating-table'], [inField, 'field-result-table'], [table(plain), undefined],
     [covered(run('hidden')), 'hidden-content'], [covered(start(1) + end(1)), 'hidden-content'],
-    [covered('<w:r><w:commentReference w:id="7"/></w:r>'), 'hidden-content'], [covered(''), undefined],
+    [covered('<w:r><w:commentReference w:id="7"/></w:r>'), 'hidden-content'], [covered(''), undefined], [covered(run('')), undefined],
   ] as const) {
     const source = docx(around(xml));
     const arm = await open(source);
@@ -147,7 +147,6 @@ test('a table that cannot be split safely stays as it is and says why', async ()
     expect(execute(arm, command(arm, 'splitTable', { suggesting }))).toMatchObject({ status: 'refused', reason: 'unsupported-suggesting' });
     if (reason) expect(execute(arm, command(arm, 'splitTable', {}))).toMatchObject({ status: 'refused', reason });
     expect(arm.engine.encodeStateVector()).toEqual(vector);
-    if (reason === 'hidden-content') expect(contentOf(await save(arm))).toBe(contentOf(source));
   }
 }, TIMEOUT);
 

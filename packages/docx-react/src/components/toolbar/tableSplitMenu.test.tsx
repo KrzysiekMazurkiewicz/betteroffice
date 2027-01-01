@@ -13,7 +13,7 @@ afterAll(async () => { if (ownsDom) await GlobalRegistrator.unregister(); });
 
 test('a choice made with the keyboard gives the keyboard back to the document, unless it opens a dialog', async () => {
   for (const [name, status, focused] of [['Split table', 'executed', 1], ['Table properties...', 'opened', 0]] as const) {
-    const harness = testBinding();
+    const harness = testBinding(name === 'Split table' ? { tableActions: new Set(['splitTable']) } : {});
     harness.state.result = () => ({ ok: true, status });
     const controller = createDocxCommandController();
     controller.attach(harness.binding);
