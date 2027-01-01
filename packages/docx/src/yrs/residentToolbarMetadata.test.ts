@@ -48,13 +48,13 @@ test('toolbar_metadata_lists_the_table_styles_of_the_document_before_the_built_i
     { styleId: 'PlainTable1', type: 'paragraph', name: 'Not a table style' },
     { styleId: 'Ukryty', type: 'table', name: 'Ukryty', semiHidden: true },
   ]);
-  expect(tableStyles[0]).toEqual({ styleId: 'Tabela-Siatka', name: 'Table Grid', builtin: false,
+  expect(tableStyles![0]).toEqual({ styleId: 'Tabela-Siatka', name: 'Table Grid', builtin: false,
     regions: { wholeTable: { borders: { top: { style: 'single', size: 8, color: 'C00000' } } } } });
-  expect(tableStyles.slice(1).every((style) => style.builtin)).toBe(true);
-  const ids = tableStyles.map((style) => style.styleId);
+  expect(tableStyles!.slice(1).every((style) => style.builtin)).toBe(true);
+  const ids = tableStyles!.map((style) => style.styleId);
   expect(ids).toContain('TableGridLight');
   for (const id of ['TableGrid', 'PlainTable1', 'Standardowy', 'Ukryty']) expect(ids).not.toContain(id);
-  expect(tableStyles.find((style) => style.styleId === 'GridTable4-Accent1')!.regions.firstRow).toEqual({
+  expect(tableStyles!.find((style) => style.styleId === 'GridTable4-Accent1')!.regions.firstRow).toEqual({
     fill: '4472C4', color: 'FFFFFF', bold: true,
     borders: { top: { style: 'single', size: 4, color: '4472C4' }, left: { style: 'single', size: 4, color: '4472C4' },
       bottom: { style: 'single', size: 4, color: '4472C4' }, right: { style: 'single', size: 4, color: '4472C4' }, insideH: null, insideV: null },
@@ -63,5 +63,5 @@ test('toolbar_metadata_lists_the_table_styles_of_the_document_before_the_built_i
 
 test('built_in_table_styles_are_previewed_in_the_theme_colors_of_the_document', () => {
   const { tableStyles } = metadataOf([], { colorScheme: { accent1: '156082', lt1: 'FFFFFF' } });
-  expect(tableStyles.find((style) => style.styleId === 'GridTable4-Accent1')!.regions.firstRow!.fill).toBe('156082');
+  expect(tableStyles!.find((style) => style.styleId === 'GridTable4-Accent1')!.regions.firstRow!.fill).toBe('156082');
 });

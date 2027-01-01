@@ -11,6 +11,7 @@ import type { createStyleResolver } from '@betteroffice/docx/styles';
 import type { ColorValue, Document, Theme } from '@betteroffice/docx/types/document';
 import { resolveParagraphStyleOptions } from '@betteroffice/docx/utils/stylePreview';
 import {
+  inheritedTableLook,
   shapeRefusal,
   sameYrsSelection,
   tableStyleOptions,

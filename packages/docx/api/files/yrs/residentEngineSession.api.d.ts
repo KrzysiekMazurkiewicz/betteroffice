@@ -10,7 +10,7 @@ import type { ResidentSaveRecord } from './residentSave';
 import type { Comment } from '../types/content';
 import type { Document, SectionProperties } from '../types/document';
 import type { DocxCommentPatch } from './residentReview';
-import type { DocxRowFormat, DocxRowHeight, DocxSvgMedia } from './residentCommandProtocol';
+import type { DocxRowFormat, DocxRowHeight, DocxSvgMedia, DocxTableLook } from './residentCommandProtocol';
 import { type ResidentCommentRecoveryState, type ResidentCommentProjection } from './residentCommentProjection';
 import { type ResidentPartGeometry } from './residentParts';
 import { type RetainedFrame } from '../layout/render/frameDelta';

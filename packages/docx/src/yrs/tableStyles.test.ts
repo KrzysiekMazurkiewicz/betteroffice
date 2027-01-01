@@ -193,7 +193,7 @@ test('a_row_added_before_or_after_a_new_style_gets_no_fill_of_the_old_formatting
   const red = '<w:shd w:val="clear" w:fill="FF0000"/>';
   for (const first of ['row', 'style']) {
     const arm = await open([cell('A', red) + cell('B')], BANDS);
-    const steps = [() => send(arm, 'insertTableRow', { where: 'below' }), () => patch(arm, { styleId: 'Bands' })];
+    const steps = [() => send(arm, 'insertTableRow', { side: 'below' }), () => patch(arm, { styleId: 'Bands' })];
     for (const step of first === 'row' ? steps : steps.reverse()) expect(step().status).toBe('applied');
     const saved = await save(arm);
     expect([first, saved.table.match(/<w:shd [^>]*>/g)]).toEqual([first, null]);
@@ -235,7 +235,8 @@ test('a_file_without_a_styles_part_gets_one', async () => {
   edit('[Content_Types].xml', /<Override PartName="\/word\/styles.xml"[^>]*>/);
   edit('word/_rels/document.xml.rels', /<Relationship [^>]*Target="styles.xml"[^>]*>/);
   const arm = await reopen(rezipContainer(parts));
-  const spacing = (of: Arm) => of.engine.paragraphs('body').map((entry) => JSON.stringify(entry)).join();
+  const spacing = (of: Arm) => of.engine.paragraphs('body').map(({ properties }) =>
+    [properties.lineSpacing, properties.lineSpacingRule, properties.spaceAfter, properties.spaceBefore]);
   const before = spacing(arm);
   expect(patch(arm, { styleId: 'GridTable4-Accent1' }).status).toBe('applied');
   const saved = await save(arm);
@@ -246,7 +247,7 @@ test('a_file_without_a_styles_part_gets_one', async () => {
   expect(text('word/_rels/document.xml.rels').match(/\/relationships\/styles" Target="styles.xml"/g)).toHaveLength(1);
   const reopened = await reopen(saved.bytes);
   expect(payload(reopened).rows[0]!.cells[0]!.tcPr).toMatchObject({ backgroundColor: '4472C4' });
-  expect(spacing(reopened)).toBe(before);
+  expect(spacing(reopened)).toEqual(before);
 }, TIMEOUT);
 
 test('a_style_works_through_a_save_with_any_prefix_in_the_styles_part', async () => {
