@@ -252,27 +252,31 @@ test('a_file_without_a_styles_part_gets_one', async () => {
   expect(spacing(reopened)).toEqual(before);
 }, TIMEOUT);
 
+const REMARK = `<w:comment w:id="7" w:author="Ada" w:date="2026-01-01T00:00:00Z">${paragraph('Remark')}</w:comment>`;
+
+/** The package `bytes` with a footnotes or comments part of that content. */
+function withNotes(bytes: Uint8Array, notes: Record<string, string>): Uint8Array {
+  const parts = unzipContainer(bytes.slice());
+  const edit = (path: string, change: (xml: string) => string) => {
+    parts[path] = new TextEncoder().encode(change(parts[path] ? new TextDecoder().decode(parts[path]) : ''));
+  };
+  for (const [name, content] of Object.entries(notes)) {
+    edit(`word/${name}.xml`, () => `<w:${name} ${W}>${content}</w:${name}>`);
+    edit('[Content_Types].xml', (types) => types.replace(/<Override [^>]*PartName="\/word\/comments.xml"[^>]*>/, '').replace('</Types>',
+      `<Override PartName="/word/${name}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${name}+xml"/></Types>`));
+    edit('word/_rels/document.xml.rels', (relationships) => relationships.replace('</Relationships>',
+      `<Relationship Id="rId9${name}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${name}" Target="${name}.xml"/></Relationships>`));
+  }
+  return rezipContainer(parts);
+}
+
 test('a_style_and_an_option_keep_what_a_merged_cell_hides', async () => {
   const note = (id: number, content: string) => `<w:footnote w:id="${id}">${content}</w:footnote>`;
   const hidden = `<w:p><w:bookmarkStart w:id="4" w:name="Mark"/><w:commentRangeStart w:id="7"/><w:r><w:t>hidden</w:t></w:r><w:commentRangeEnd w:id="7"/>` +
     '<w:r><w:commentReference w:id="7"/></w:r><w:r><w:footnoteReference w:id="2"/></w:r><w:bookmarkEnd w:id="4"/></w:p>';
   const plain = await open([cell('A', '<w:vMerge w:val="restart"/>') + cell('B'),
     `<w:tc><w:tcPr><w:vMerge/></w:tcPr>${hidden}</w:tc>${cell('D')}`], BANDS);
-  const parts = unzipContainer(plain.bytes.slice());
-  const edit = (path: string, change: (xml: string) => string) => {
-    parts[path] = new TextEncoder().encode(change(parts[path] ? new TextDecoder().decode(parts[path]) : ''));
-  };
-  for (const [name, xml] of [
-    ['footnotes', `<w:footnotes ${W}>${note(2, paragraph('Kept note'))}</w:footnotes>`],
-    ['comments', `<w:comments ${W}><w:comment w:id="7" w:author="Ada" w:date="2026-01-01T00:00:00Z">${paragraph('Remark')}</w:comment></w:comments>`],
-  ] as const) {
-    edit(`word/${name}.xml`, () => xml);
-    edit('[Content_Types].xml', (types) => types.replace(/<Override [^>]*PartName="\/word\/comments.xml"[^>]*>/, '').replace('</Types>',
-      `<Override PartName="/word/${name}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${name}+xml"/></Types>`));
-    edit('word/_rels/document.xml.rels', (relationships) => relationships.replace('</Relationships>',
-      `<Relationship Id="rId9${name}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${name}" Target="${name}.xml"/></Relationships>`));
-  }
-  const source = rezipContainer(parts);
+  const source = withNotes(plain.bytes, { footnotes: note(2, paragraph('Kept note')), comments: REMARK });
   for (const properties of [{ styleId: 'Bands' }, { look: { lastRow: true } }]) {
     const arm = await reopen(source.slice());
     const comments = decodeDocxHostJson(arm.hostJson!, arm.bytes.slice()).document.package.document.comments ?? [];
@@ -295,19 +299,62 @@ test('a_style_and_an_option_keep_what_a_merged_cell_hides', async () => {
   }
 }, TIMEOUT);
 
+test('a_comment_put_elsewhere_leaves_the_merged_cell_it_ended_in', async () => {
+  const rows = [cell('A', '<w:vMerge w:val="restart"/>') + cell('B'),
+    cell('hidden', '<w:vMerge/>').replace('</w:p>', '<w:commentRangeEnd w:id="7"/><w:r><w:commentReference w:id="7"/></w:r></w:p>') + cell('D')];
+  const plain = await openCommandEngine([], { bodyXml: paragraph('Before').replace('<w:r>', '<w:commentRangeStart w:id="7"/><w:r>') +
+    table(rows) + paragraph('After'), stylesXml: BANDS });
+  const source = withNotes(plain.bytes, { comments: REMARK });
+  const marks = async (arm: Arm) => {
+    const comments = decodeDocxHostJson(arm.hostJson!, arm.bytes.slice()).document.package.document.comments ?? [];
+    const bytes = new Uint8Array(await arm.engine.save(arm.bytes.slice(), arm.hostJson!, undefined, comments, { full: false }));
+    const body = new TextDecoder().decode(unzipContainer(bytes)['word/document.xml']);
+    const [before, ...rest] = body.split('<w:tbl>');
+    const found = (xml: string) => [...xml.matchAll(/<w:comment(RangeStart|RangeEnd|Reference) |<w:t(?: [^>]*)?>([^<]*)/g)]
+      .map(([, mark, text]) => mark ?? text).filter((entry) => entry !== undefined);
+    return { before: found(before!), table: found(rest.join('')).filter((entry) => entry.startsWith('R')) };
+  };
+  const opened = { before: ['RangeStart', 'Before'], table: ['RangeEnd', 'Reference'] };
+  for (const change of [(arm: Arm) => patch(arm, { styleId: 'Bands' }), (arm: Arm) => send(arm, 'undo', {})]) {
+    for (const [from, to] of [[1, 3], [0, 3], [2, 6]] as const) {
+      const arm = await reopen(source.slice());
+      if (change(arm).status === 'applied') expect(await marks(arm)).toEqual(opened);
+      const { paraId } = arm.engine.paragraphs('body')[0]!;
+      arm.engine.setCommentRanges('7', [{ story: 'body', start: { paraId, offset: from }, end: { paraId, offset: to } }]);
+      const text = 'Before';
+      expect(await marks(arm)).toEqual({
+        before: [text.slice(0, from), 'RangeStart', text.slice(from, to), 'RangeEnd', 'Reference', text.slice(to)].filter(Boolean), table: [],
+      });
+    }
+  }
+  const arm = await reopen(source.slice());
+  expect(patch(arm, { styleId: 'Bands' }).status).toBe('applied');
+  const { paraId } = arm.engine.paragraphs('body')[0]!;
+  expect(send(arm, 'select', { selection: selection(paraId, 6, 6, 'body') }).status).toBe('noop');
+  expect(send(arm, 'insertText', { text: '!' }).status).toBe('applied');
+  expect((await marks(arm)).table).toEqual(opened.table);
+}, TIMEOUT);
+
 test('a_shared_document_refuses_a_change_of_the_style_but_no_other_property', async () => {
   const arm = await open(PLAIN, BANDS, 'Bands');
   const shared = { collaboration: {} } as unknown as DocxCommandHooksEnvironment;
-  const check = (properties: Record<string, unknown>, environment?: DocxCommandHooksEnvironment) => {
+  const check = (properties: Record<string, unknown>, environment?: DocxCommandHooksEnvironment, op = 'patch') => {
     const command = { session: 'd1-worker', incarnation: 1, seq: arm.seq + 1, basis: { epoch: 1, version: arm.version },
-      kind: 'setTableProperties', payload: { op: 'patch', patch: properties } } as unknown as DocxCommandIntent;
+      kind: 'setTableProperties', payload: { op, patch: properties } } as unknown as DocxCommandIntent;
     return preflightDocxCommand(arm.engine, arm.state, command, commandContext(arm, command), environment);
   };
   for (const properties of [{ styleId: 'Bands' }, { styleId: null }, { look: { lastRow: true } }]) {
     expect(check(properties, shared)).toMatchObject({ status: 'refused', reason: 'unsupported-collaboration' });
     expect(check(properties)).toMatchObject({ status: 'ready' });
+    for (const format of [{ table: properties }, { table: { justification: 'center', ...properties }, rows: { cantSplit: true } }]) {
+      expect(check(format, shared, 'format')).toMatchObject({ status: 'refused', reason: 'unsupported-collaboration' });
+      expect(check(format, undefined, 'format')).toMatchObject({ status: 'ready' });
+    }
   }
   expect(check({ justification: 'center' }, shared)).toMatchObject({ status: 'ready' });
+  for (const format of [{ table: { justification: 'center' } }, { rows: { cantSplit: true } }]) {
+    expect(check(format, shared, 'format')).toMatchObject({ status: 'ready' });
+  }
 }, TIMEOUT);
 
 test('a_styles_part_named_in_other_case_takes_the_definition', async () => {
@@ -328,13 +375,15 @@ test('a_styles_part_named_in_other_case_takes_the_definition', async () => {
 }, TIMEOUT);
 
 test('a_style_works_through_a_save_with_any_prefix_in_the_styles_part', async () => {
-  const stylesXml = BANDS.replace(/(<\/?|\s)w:/g, '$1x:').replace('xmlns:w=', 'xmlns:x=');
-  const arm = await open(PLAIN, stylesXml);
-  for (const [styleId, fill] of [['Bands', '4472C4'], ['GridTable5Dark-Accent1', '4472C4']] as const) {
-    expect(patch(arm, { styleId }).status).toBe('applied');
-    const reopened = await reopen((await save(arm)).bytes);
-    expect(context(reopened).tableStyleId).toBe(styleId);
-    expect(payload(reopened).rows[0]!.cells[0]!.tcPr).toMatchObject({ backgroundColor: fill });
+  for (const prefix of ['x', 'π']) {
+    const stylesXml = BANDS.replace(/(<\/?|\s)w:/g, `$1${prefix}:`).replace('xmlns:w=', `xmlns:${prefix}=`);
+    const arm = await open(PLAIN, stylesXml);
+    for (const [styleId, fill] of [['Bands', '4472C4'], ['GridTable5Dark-Accent1', '4472C4']] as const) {
+      expect(patch(arm, { styleId }).status).toBe('applied');
+      const reopened = await reopen((await save(arm)).bytes);
+      expect(context(reopened).tableStyleId).toBe(styleId);
+      expect(payload(reopened).rows[0]!.cells[0]!.tcPr).toMatchObject({ backgroundColor: fill });
+    }
   }
 }, TIMEOUT);
 
@@ -358,6 +407,15 @@ test('a_definition_joins_a_styles_part_whatever_its_comments_and_spaces_say', ()
     [`<?note <w:styles ?><x:styles xmlns:x="${uri}">`, '<!-- </x:styles> -->', '</x:styles><!-- </x:styles> -->', other],
     [`<w:styles ${W}>`, `<!-- ${definition} -->`, '</w:styles>', definition],
     [`<styles xmlns = '${uri}'>`, '', '</styles >', definition.replace(' ', ` ${W} `)],
+    [`<x:styles xmlns:x="${uri}">`, `<x:style xmlns:ł="${uri}" ł:type="paragraph" ł:styleId="Normal"><x:name x:val="Normal"/></x:style>`, '</x:styles>', other],
+    [`<π:styles xmlns:π="${uri}">`, '<π:style π:styleId="Normal"><π:style/></π:style>', '</π:styles>', definition.replaceAll('w:', 'π:')],
+    [`<w:styles ${W} xmlns:ext="urn:x">`, '<w:style ext:styleId="Dots" w:styleId="Normal"/>', '</w:styles>', definition],
+    [`<w:styles ${W} xmlns:ext="urn:x">`, `<w:style ext:note='a w:styleId="Dots" xmlns:w="urn:y"' w:styleId="Normal"/>`, '</w:styles>', definition],
   ] as const) expect(withStyle(open + inner + close, 'Dots', definition)).toBe(open + inner + style + close);
-  expect(() => withStyle('<w:styles>', 'Dots', definition)).toThrow('no readable root');
+  for (const own of [`<w:styles ${W}><w:style styleId="Dots"/></w:styles>`, `<w:styles ${W} xmlns:ł="${uri}"><w:style ł:styleId='Dots'/></w:styles>`]) {
+    expect(withStyle(own, 'Dots', definition)).toBe(own);
+  }
+  for (const broken of ['<w:styles>', `<w:styles ${W}><w:style></w:name></w:styles>`]) {
+    expect(() => withStyle(broken, 'Dots', definition)).toThrow('no readable root');
+  }
 });

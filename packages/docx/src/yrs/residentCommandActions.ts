@@ -455,8 +455,10 @@ function validCommandIntent(
     (policy.exact || !['selection', 'suggesting'].includes(key)))) return refuse('invalid-payload');
   if (policy.payload && !policy.payload(payload)) return refuse('invalid-payload');
   // A change of the style writes every row, so a row somebody adds at the same time would be lost.
-  if (command.kind === 'setTableProperties' && environment?.collaboration && object(payload.patch) &&
-    (Object.hasOwn(payload.patch, 'styleId') || Object.hasOwn(payload.patch, 'look'))) return refuse('unsupported-collaboration');
+  if (command.kind === 'setTableProperties' && environment?.collaboration && object(payload.patch)) {
+    const table = payload.op === 'format' ? payload.patch.table : payload.patch;
+    if (object(table) && (Object.hasOwn(table, 'styleId') || Object.hasOwn(table, 'look'))) return refuse('unsupported-collaboration');
+  }
   if (payload.suggesting !== undefined && (!fields(payload.suggesting, { name: string, date: string }) ||
     !object(payload.suggesting) || !string(payload.suggesting.name) || !string(payload.suggesting.date))) return refuse('invalid-author');
   if (payload.hostProposal !== undefined && !boolean(payload.hostProposal)) return refuse('invalid-payload');

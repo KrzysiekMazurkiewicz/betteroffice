@@ -1,5 +1,5 @@
 import type { BlockContent, Document } from '../types/document';
-import { attributeOf, escapeXml, masked, rootAndChildren } from './listDefinitionSave';
+import { escapeXml, masked, ownAttributeOf, rootAndChildren } from './listDefinitionSave';
 import { builtinTableStyles, isBuiltinTableStyle } from './tableStyleOptions';
 
 /** The styles tables were given in the editor; one the source already named keeps its cascade record. */
@@ -41,7 +41,7 @@ function readStyles(styles: string) {
   const { root, children } = rootAndChildren(masked(styles)) ?? {};
   if (root?.local !== 'styles' || !root.closed || root.namespace === undefined) throw new Error('The styles part has no readable root element');
   const ids = children!.filter((child) => child.local === 'style' && child.namespace === root.namespace)
-    .map((child) => attributeOf(child.start, 'styleId'));
+    .map((child) => ownAttributeOf(child, 'styleId'));
   return { root, namespace: root.namespace, ids };
 }
 

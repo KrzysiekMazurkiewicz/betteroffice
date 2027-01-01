@@ -5251,6 +5251,7 @@ class SaveContext {
   private readonly hasCommentReferenceStyle: boolean;
   private readonly baseStories: Map<string, readonly BlockContent[]>;
   private readonly baseChartDrawings = new Map<string, Map<string, string>>();
+  private placedComments: ReadonlySet<string> | undefined;
   private readonly comments: Map<string, Array<{ id: number; start: number; end: number }>>;
   private readonly base: Document;
   private readonly addedNotes: ReadonlySet<number>;
@@ -5292,7 +5293,7 @@ class SaveContext {
   constructor(
     private readonly session: YrsSession,
     base: Document,
-    commentIds?: ReadonlyMap<number, string>,
+    private readonly commentIds?: ReadonlyMap<number, string>,
     private readonly revisionIds?: RevisionIds,
     private readonly fallback: ReadonlySet<number> = new Set()
   ) {
@@ -5550,10 +5551,17 @@ class SaveContext {
       const ranges = [...this.comments].flatMap(([story, found]) =>
         found.flatMap((range) => range.id === id ? [{ story, start: range.start }] : []));
       // A comment that only ends here is still the one of the file while it starts where it did there.
-      const endsHere = held.has('end') && !held.has('start') && ranges.length === 1 && this.startsAsOpened(id, ranges[0]!);
+      const endsHere = held.has('end') && !held.has('start') && ranges.length === 1 && !this.wasPlaced(id) &&
+        this.startsAsOpened(id, ranges[0]!);
       return ranges.length === 0 || endsHere ? [] : [id];
     }));
     return moved.size > 0 ? withoutCommentMarks(content, moved) : content;
+  }
+
+  /** Whether an edit gave comment `id` another range than the one it had. */
+  private wasPlaced(id: number): boolean {
+    this.placedComments ??= new Set(this.session.listComments().flatMap((comment) => comment.placed ? [comment.id] : []));
+    return this.placedComments.has(this.commentIds?.get(id) ?? String(id));
   }
 
   /** Whether the live range `start` of a comment stands in the paragraph that held its start in the opened file. */

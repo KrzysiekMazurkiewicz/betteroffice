@@ -242,8 +242,14 @@ interface ElementSpan {
   closed: boolean;
 }
 
-const TAG = /<(\/?)([\w.-]+(?::[\w.-]+)?)((?:\s+[\w.:-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/g;
-const DECLARATION = /\sxmlns(?::([\w.-]+))?\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+// A name takes any letter, not only the ASCII ones.
+const NAME = `[^\\s:/>="'<&]+`;
+const ATTRIBUTE = new RegExp(`\\s(?:(${NAME}):)?(${NAME})\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'g');
+const TAG = new RegExp(`<(/?)(${NAME}(?::${NAME})?)((?:\\s+[^\\s/>="'<&]+\\s*=\\s*(?:"[^"]*"|'[^']*'))*)\\s*(/?)>`, 'g');
+
+/** The attributes of the start tag `start`, or of a part of one that begins before an attribute. */
+const attributesOf = (start: string) => [...start.matchAll(ATTRIBUTE)].map(([, prefix, local, double, single]) =>
+  ({ prefix, local: local!, value: unescapeXml(double ?? single ?? '') }));
 
 /** The root element of `masked` and its children, each with the namespace bindings in scope at it. */
 export function rootAndChildren(masked: string): { root: ElementSpan; children: ElementSpan[] } | undefined {
@@ -256,7 +262,7 @@ export function rootAndChildren(masked: string): { root: ElementSpan; children: 
     const index = match.index ?? 0;
     if (closing) {
       const open = stack.pop();
-      if (!open) break;
+      if (open?.name !== name) break;
       open.bodyEnd = index;
       open.end = index + tag.length;
       open.closed = true;
@@ -264,8 +270,9 @@ export function rootAndChildren(masked: string): { root: ElementSpan; children: 
       continue;
     }
     const bindings = new Map<string, string>(stack.at(-1)?.bindings ?? []);
-    for (const declared of (attributes ?? '').matchAll(DECLARATION)) {
-      bindings.set(declared[1] ?? '', unescapeXml(declared[2] ?? declared[3] ?? ''));
+    for (const { prefix, local, value } of attributesOf(attributes ?? '')) {
+      if (prefix === 'xmlns') bindings.set(local, value);
+      else if (prefix === undefined && local === 'xmlns') bindings.set('', value);
     }
     const colon = name!.indexOf(':');
     const prefix = colon < 0 ? '' : name!.slice(0, colon);
@@ -286,10 +293,13 @@ export function rootAndChildren(masked: string): { root: ElementSpan; children: 
 }
 
 /** The value, in either quoting, of attribute `name` of the start tag `start`. */
-export const attributeOf = (start: string, name: string) => {
-  const match = new RegExp(`\\s(?:[\\w.-]+:)?${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(start);
-  const value = match?.[1] ?? match?.[2];
-  return value === undefined ? undefined : unescapeXml(value);
+const attributeOf = (start: string, name: string) => attributesOf(start).find(({ local }) => local === name)?.value;
+
+/** The value of attribute `name` of `element` in its own namespace, else of the one without a prefix, as the engine reads it. */
+export const ownAttributeOf = ({ start, namespace, bindings }: ElementSpan, name: string) => {
+  const named = attributesOf(start).filter(({ local }) => local === name);
+  return (named.find(({ prefix }) => prefix !== undefined && bindings.get(prefix) === namespace) ??
+    named.find(({ prefix }) => prefix === undefined))?.value;
 };
 
 const numberAttribute = (start: string, name: string) => {
