@@ -80,6 +80,7 @@ export const DOCX_COMMAND_DESCRIPTORS: DescriptorTable = Object.freeze({
   insertLink: descriptor('insertLink', 'formattingBar.insertLink', true, [plain('Mod+K')]),
   insertImage: descriptor('insertImage', 'toolbar.image', true),
   insertTable: descriptor('insertTable', 'toolbar.table', true),
+  convertTextToTable: descriptor('convertTextToTable', 'toolbar.textToTable', true),
   insertPageBreak: descriptor('insertPageBreak', 'toolbar.pageBreak', true),
   insertFootnote: descriptor('insertFootnote', 'commands.insertFootnote', true),
   deleteFootnote: descriptor('deleteFootnote', 'commands.deleteFootnote', true),

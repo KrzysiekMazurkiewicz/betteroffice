@@ -189,6 +189,8 @@ export interface DocxCommandArgs {
   insertLink: null;
   insertImage: null;
   insertTable: { rows: number; columns: number };
+  /** `null` opens the dialog. The separator is `paragraph`, `tab` or one character. */
+  convertTextToTable: { separator: string; columns?: number } | null;
   insertPageBreak: null;
   /** Adds an empty footnote after the selection and puts the caret in it. */
   insertFootnote: null;
@@ -278,6 +280,7 @@ export interface DocxCommandValues {
   insertLink: null;
   insertImage: null;
   insertTable: null;
+  convertTextToTable: null;
   insertPageBreak: null;
   insertFootnote: null;
   deleteFootnote: null;

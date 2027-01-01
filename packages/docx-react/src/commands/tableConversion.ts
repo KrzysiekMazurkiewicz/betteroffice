@@ -1,21 +1,37 @@
 import type { TFunction, TranslationKey } from '@betteroffice/docx-i18n';
 import type { DocxCommandResult } from './types';
 
-const REASONS: Readonly<Record<string, TranslationKey>> = {
+type Reasons = Readonly<Record<string, TranslationKey>>;
+
+const SHARED_REASONS: Reasons = {
+  'unsupported-suggesting': 'commands.reasons.suggestingUnsupported',
+  'invalid-selection': 'commands.reasons.unsupportedSelection',
+  'read-only': 'commands.reasons.readOnly',
+};
+
+export const TABLE_TO_TEXT_REASONS: Reasons = {
+  ...SHARED_REASONS,
   'pending-revisions': 'commands.reasons.pendingRevisions',
   'unsupported-content': 'commands.reasons.tableContentNotKept',
   'list-item': 'commands.reasons.listItemNotKept',
-  'unsupported-suggesting': 'commands.reasons.suggestingUnsupported',
   'invalid-cell-target': 'commands.reasons.unsupportedSelection',
-  'invalid-selection': 'commands.reasons.unsupportedSelection',
-  'read-only': 'commands.reasons.readOnly',
+};
+
+export const TEXT_TO_TABLE_REASONS: Reasons = {
+  ...SHARED_REASONS,
+  'text-selection-required': 'commands.reasons.textSelectionRequired',
+  'pending-revisions': 'commands.reasons.textPendingRevisions',
+  'unsupported-content': 'commands.reasons.textContentNotKept',
+  'table-in-selection': 'commands.reasons.tableInSelection',
+  'table-too-large': 'commands.reasons.tableTooLarge',
 };
 
 /** Why the document refused a conversion, in words: the worker names its reason with a code. */
 export function conversionRefusal(
   { code, message }: Extract<DocxCommandResult, { ok: false }>['failure'],
+  reasons: Reasons,
   t: TFunction
 ): string {
-  const reason = REASONS[message] ?? (code === 'command-failed' && 'commands.reasons.commandFailed');
+  const reason = reasons[message] ?? (code === 'command-failed' && 'commands.reasons.commandFailed');
   return reason ? t(reason) : message;
 }

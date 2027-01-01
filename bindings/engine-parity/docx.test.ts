@@ -1341,6 +1341,7 @@ const rows: Row<Docx>[] = [
   { method: 'EditSession.insert_text', mutates: true, call: ({ session: s }) => s.insert_text('body', paraId(s, 'Second body'), 0, 'Inserted ') },
   { method: 'EditSession.insert_line_break', mutates: true, call: ({ session: s }) => s.insert_line_break('body', paraId(s, 'Second body'), 3) },
   { method: 'EditSession.insert_table', mutates: true, call: ({ session: s }) => s.insert_table('body', paraId(s, 'Final'), 0, 1, 2) },
+  { method: 'EditSession.text_to_table', mutates: true, call: ({ session: s }) => s.text_to_table('body', paraId(s, 'First body'), paraId(s, 'Second body'), ' ', 2) },
   { method: 'EditSession.format_range', mutates: true, call: ({ session: s }) => s.format_range(...span(s, 'First body', 0, 5), JSON.stringify({ bold: true })) },
   defineRow({
     method: 'EditSession.clear_formatting',
