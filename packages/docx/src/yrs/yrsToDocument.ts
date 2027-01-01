@@ -4383,21 +4383,30 @@ export function restoreBlockBookmarks(
   storyId: string
 ): BlockContent[] {
   if (!base.some(isBlockBookmark)) return projected;
-  const keys = storyBlockKeys(base, storyId);
+  const replacedKeys = (block: BlockContent) =>
+    projectedBlocks.get(block)?.replaced?.flatMap((id) => [`P${id}`, `T${id}`]) ?? [];
   // A block that a conversion replaced stands where its first to last replacement do.
   const live = new Map<string, { first: number; last: number }>();
   storyBlockKeys(projected, storyId).forEach((own, index) => {
-    const replaced = projectedBlocks.get(projected[index]!)?.replaced ?? [];
-    for (const key of [own, ...replaced.flatMap((block) => [`P${block}`, `T${block}`])]) {
+    for (const key of [own, ...replacedKeys(projected[index]!)]) {
       if (key !== undefined) live.set(key, { first: live.get(key)?.first ?? index, last: index });
     }
+  });
+  // An earlier save may be the base: once the conversion is undone, what it replaced stands again.
+  const places = storyBlockKeys(base, storyId).map((own, index) => {
+    const place = own === undefined ? undefined : live.get(own);
+    if (place) return place;
+    const back = replacedKeys(base[index]!).flatMap((key) => live.get(key) ?? []);
+    return back.length === 0 ? undefined : {
+      first: Math.min(...back.map(({ first }) => first)),
+      last: Math.max(...back.map(({ last }) => last)),
+    };
   });
   const nextPositions = new Array<number | undefined>(base.length);
   let next: number | undefined;
   for (let index = base.length - 1; index >= 0; index -= 1) {
     nextPositions[index] = next;
-    const key = keys[index];
-    const position = key === undefined ? undefined : live.get(key)?.first;
+    const position = places[index]?.first;
     if (position !== undefined) next = position;
   }
   const present = projectedBookmarkPositions(projected);
@@ -4420,8 +4429,7 @@ export function restoreBlockBookmarks(
       pair[marker.kind] = boundary;
       boundaries.push(boundary);
     }
-    const key = keys[index];
-    const position = key === undefined ? undefined : live.get(key)?.last;
+    const position = places[index]?.last;
     if (position !== undefined) previous = position;
   }
   for (const [id, pair] of pairs) {

@@ -8368,7 +8368,7 @@ fn table_layout(table: &Value, story_id: &str, table_index: usize) -> TableLayou
             .clamp(0.0, f64::from(u16::MAX)) as u32
     };
     let mut grid_columns = array(field(Some(table), "columnWidths")).len() as u32;
-    let rows = array(field(Some(table), "rows"))
+    let rows: Vec<_> = array(field(Some(table), "rows"))
         .iter()
         .enumerate()
         .map(|(row_index, row)| {

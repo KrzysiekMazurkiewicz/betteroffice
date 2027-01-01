@@ -60,9 +60,9 @@ function select(arm: OpenedCommandArm, text: string): void {
 const convert = (arm: OpenedCommandArm, payload: Partial<DocxCommandPayloads['convertTableToText']> = {}) =>
   execute(arm, command(arm, 'convertTableToText', { separator: 'tab', ...payload }));
 const texts = (arm: OpenedCommandArm) => arm.engine.paragraphs('body').map((entry) => entry.text);
-const save = async (arm: OpenedCommandArm, bytes: Uint8Array) => {
+const save = async (arm: OpenedCommandArm, bytes: Uint8Array, record = { full: false }) => {
   const { comments = [] } = decodeDocxHostJson(arm.hostJson!, bytes.slice()).document.package.document;
-  return new Uint8Array(await arm.resident.save(bytes.slice(), arm.hostJson!, undefined, comments, { full: false }));
+  return new Uint8Array(await arm.resident.save(bytes.slice(), arm.hostJson!, undefined, comments, record));
 };
 const documentXml = (bytes: Uint8Array) => new TextDecoder().decode(unzipContainer(bytes)['word/document.xml']);
 
@@ -140,13 +140,17 @@ test('a bookmark around the table, or up to it, keeps its place around the text'
     const arm = await open(bytes);
     select(arm, 'C');
     expect(convert(arm, { separator: ';' }).status).toBe('applied');
-    const saved = await save(arm, bytes);
+    // Each save starts from what the one before it wrote.
+    const record = { full: false };
+    const saved = await save(arm, bytes, record);
     assertBookmarkInvariant(bytes, saved);
     expect(order(documentXml(saved))).toBe(expected!);
     const again = await open(saved);
     expect(order(documentXml(await save(again, saved)))).toBe(expected!);
-    expect(execute(arm, command(arm, 'undo', {})).status).toBe('applied');
-    expect(order(documentXml(await save(arm, bytes)))).toBe(order(documentXml(bytes)));
+    for (const [step, text] of [['undo', order(documentXml(bytes))], ['redo', expected!]] as const) {
+      expect(execute(arm, command(arm, step, {})).status).toBe('applied');
+      expect(order(documentXml(await save(arm, bytes, record)))).toBe(text);
+    }
   }
 }, TIMEOUT);
 
