@@ -11,8 +11,11 @@ import type { createStyleResolver } from '@betteroffice/docx/styles';
 import type { ColorValue, Document, Theme } from '@betteroffice/docx/types/document';
 import { resolveParagraphStyleOptions } from '@betteroffice/docx/utils/stylePreview';
 import {
+  inheritedTableLook,
   shapeRefusal,
   sameYrsSelection,
+  tableStyleOptions,
+  type DocxTableStyleOption,
   type YrsChangeTarget,
   type YrsRevisionInfo,
   type YrsSession,
@@ -99,6 +102,8 @@ export interface DocxCommandInputs {
   showFileOpen: boolean;
   showHelpMenu: boolean;
   partEditing: boolean;
+  /** Whether others edit the document too. */
+  shared?: boolean;
   fontFamilies: ReadonlyArray<string | FontOption> | undefined;
   documentFonts: readonly FontOption[];
   theme: Theme | null;
@@ -443,6 +448,7 @@ export function useDocxCommandBinding(inputs: DocxCommandInputs, showTableGridli
     tableGridlines.current = showTableGridlines === true;
     controller.refresh();
   }, [controller, showTableGridlines]);
+  const tableStyleCache = useRef<{ key: unknown; options: DocxTableStyleOption[] } | null>(null);
   const latest = useRef(inputs);
   latest.current = inputs;
   const documentVersion = useRef(0);
@@ -556,7 +562,18 @@ export function useDocxCommandBinding(inputs: DocxCommandInputs, showTableGridli
         },
         get table() {
           const read = status === 'ready' ? readToolbar() : null;
-          if (read?.tableContext?.isInTable) return read.tableContext;
+          if (read?.tableContext?.isInTable) {
+            const pkg = current.document?.package;
+            if (tableStyleCache.current?.key !== pkg?.styles) {
+              tableStyleCache.current = { key: pkg?.styles, options: tableStyleOptions(pkg?.styles, pkg?.theme) };
+            }
+            return {
+              ...read.tableContext,
+              tableLook: read.tableContext.tableLook ?? inheritedTableLook(pkg?.styles, read.tableContext.tableStyleId),
+              tableStyles: tableStyleCache.current?.options,
+              sharedTableStyle: current.shared,
+            };
+          }
           const story = session?.selection()?.head.story;
           return status === 'ready' && story && CELL_STORY.test(story)
             ? { isInTable: true, canSplitCell: true }
