@@ -1,6 +1,6 @@
 //! Splitting one table into two.
 
-use yrs::{Any, Map, MapPrelim, ReadTxn, Text};
+use yrs::{Any, Map, MapPrelim, Text, Transact};
 
 use super::{
     CellAnchor, TableData, TableLocator, TableReceipt, anchors, bare_story_id, create_cell_story,
@@ -46,7 +46,7 @@ impl EditingDoc {
     /// Whether a merged cell of `locator`'s table hides content in the cells below its first row,
     /// which only the opened file has: changing the merge would lose it.
     pub fn table_hides_content(&self, locator: &TableLocator) -> OpResult<bool> {
-        let txn = self.doc().transact();
+        let txn = self.yrs_doc().transact();
         let data = read_table(&super::table_at(&txn, locator)?.1, &txn)?;
         self.hides_content(&data)
     }
