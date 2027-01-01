@@ -78,6 +78,9 @@ test('a refused formula keeps the dialog open and says why', async () => {
   change('Number format', '0"');
   await apply();
   expect(form.getByRole('alert').textContent).toBe("The number format can't be read.");
+  change('Number format', '0\uffff');
+  await apply();
+  expect(form.getByRole('alert').textContent).toBe("The number format can't be read.");
   expect(execute).not.toHaveBeenCalled();
   change('Number format', '');
   for (const [message, text] of [
@@ -86,6 +89,7 @@ test('a refused formula keeps the dialog open and says why', async () => {
     ['formula-choice-required', 'This cell has several formulas. Place the cursor at the one to change.'],
     ['formula-locked', 'The formula in this cell is locked.'],
     ['formula-too-complex', 'The formulas are too long, or too many of them depend on one another.'],
+    ['formula-inexact', "The formula can't be calculated exactly enough for a certain result. Round the root or power with ROUND."],
     ['a-later-reason', 'The command could not be completed.'],
   ]) {
     answer({ ok: false, failure: { code: 'command-failed', message: message! } });

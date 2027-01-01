@@ -3,6 +3,7 @@ import type { DocxTableFormulaPatch, DocxTableFormulasPatch, DocxWorkerCommandEn
 import { embedPlainText, type TablePayload } from './storyPlainText';
 import { describeFormula, FormulaError, formulaSwitches, TableFormulas, type FormulaCellPart } from './tableFormula';
 import { isUnavailableTablePayload } from './tableUnavailable';
+import { xmlText } from '../utils/xmlText';
 
 /** An instruction and result for the formula at `at`. */
 export interface FormulaWrite {
@@ -122,6 +123,8 @@ export function prepareFormulas(
       if (text === null) return reasonOf(error);
       result = text;
     }
+    // An error can show text of a cell.
+    result = xmlText(result);
     if (current) return { update: [{ at: current.at, instruction, result }] };
     const { start, end } = selected;
     return { insert: { at: { story, ...end }, instruction, result },
@@ -143,6 +146,7 @@ export function prepareFormulas(
         if (text === null) return reasonOf(error);
         result = text;
       }
+      result = xmlText(result);
       if (result !== shown) update.push({ at, instruction, result });
     }
   }

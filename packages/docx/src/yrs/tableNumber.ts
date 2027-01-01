@@ -93,12 +93,15 @@ export function readTableNumber(
   return { value, digits, decimals: fraction.length, unit: unit ? /^(?:zł|pln)$/i.test(unit) ? 'zł' : unit.toUpperCase() : null };
 }
 
+/** Whether a number has a minus, which `value` keeps where it rounds to zero. */
+export const isBelowZero = ({ value }: TableNumber): boolean => value < 0 || Object.is(value, -0);
+
 /** Compares two numbers of the same unit by all of their digits. */
 export function compareTableNumbers(a: TableNumber, b: TableNumber): number {
   if (a.value !== b.value) return a.value < b.value ? -1 : 1;
   const [whole, fraction] = a.digits, [otherWhole, otherFraction] = b.digits;
   const order = whole.length - otherWhole.length || compareText(whole, otherWhole) || compareText(fraction, otherFraction);
-  const [below, otherBelow] = [a, b].map(({ value }) => value < 0 || Object.is(value, -0));
+  const [below, otherBelow] = [isBelowZero(a), isBelowZero(b)];
   // Too small for `value` to tell from zero; zero itself has no digits, with or without a minus.
   if (below !== otherBelow) return whole + fraction + otherWhole + otherFraction ? (below ? -1 : 1) : 0;
   return below ? -order : order;

@@ -754,7 +754,8 @@
         "missingCell": "De formule verwijst naar een cel die niet in de tabel staat.",
         "noCells": "De formule vindt geen andere cellen om mee te rekenen.",
         "cycle": "De formule verwijst naar de eigen cel, rechtstreeks of via een andere formule.",
-        "tooComplex": "De formules zijn te lang of te veel ervan zijn van elkaar afhankelijk."
+        "tooComplex": "De formules zijn te lang of te veel ervan zijn van elkaar afhankelijk.",
+        "inexact": "De formule kan niet nauwkeurig genoeg worden berekend voor een zeker resultaat. Rond de wortel of macht af met ROUND."
       }
     }
   },

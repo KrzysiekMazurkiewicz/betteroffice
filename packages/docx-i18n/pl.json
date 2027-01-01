@@ -754,7 +754,8 @@
         "missingCell": "Formuła odwołuje się do komórki, której nie ma w tabeli.",
         "noCells": "Formuła nie znajduje innych komórek do obliczenia.",
         "cycle": "Formuła odwołuje się do własnej komórki, bezpośrednio lub przez inną formułę.",
-        "tooComplex": "Formuły są za długie albo zbyt wiele z nich zależy od siebie nawzajem."
+        "tooComplex": "Formuły są za długie albo zbyt wiele z nich zależy od siebie nawzajem.",
+        "inexact": "Nie można obliczyć formuły na tyle dokładnie, aby wynik był pewny. Zaokrąglij pierwiastek lub potęgę funkcją ROUND."
       }
     }
   },

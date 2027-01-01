@@ -754,7 +754,8 @@
         "missingCell": "La formule fait référence à une cellule qui n’est pas dans le tableau.",
         "noCells": "La formule ne trouve aucune autre cellule à calculer.",
         "cycle": "La formule fait référence à sa propre cellule, directement ou par une autre formule.",
-        "tooComplex": "Les formules sont trop longues ou trop nombreuses à dépendre les unes des autres."
+        "tooComplex": "Les formules sont trop longues ou trop nombreuses à dépendre les unes des autres.",
+        "inexact": "La formule ne peut pas être calculée avec assez de précision pour un résultat sûr. Arrondissez la racine ou la puissance avec ROUND."
       }
     }
   },

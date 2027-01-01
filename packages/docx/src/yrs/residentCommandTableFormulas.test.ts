@@ -115,6 +115,8 @@ test('a_formula_that_cannot_be_read_says_why_and_changes_nothing', async () => {
     [{ formula: '=SUM(ABOVE' }, 'formula-syntax'], [{ formula: '=SUMA(ABOVE)' }, 'formula-unknown-function'], [{ formula: '=ROUND(1)' }, 'formula-argument-count'],
     [{ formula: '=Total' }, 'formula-unsupported'], [{ formula: '=1', format: '0 a 0' }, 'formula-picture'], [{ formula: '=B9' }, 'formula-missing-cell'],
     [{ formula: '=C2' }, 'formula-cycle'], [{ formula: '=B1' }, 'formula-ambiguous-number'],
+    [{ formula: '=1', format: '0\uffff' }, 'invalid-payload'], [{ formula: '=1\ufffe' }, 'invalid-payload'], [{ formula: '=1', format: '0\ud800' }, 'invalid-payload'],
+    [{ formula: '=INT(2^0,5*2^0,5)' }, 'formula-inexact'],
     [{ formula: 'SUM(ABOVE)' }, 'invalid-payload'], [{ formula: '=1 \\* Roman' }, 'invalid-payload'], [{ formula: '=1', format: '0"' }, 'invalid-payload'],
     [{ formula: '=1', language: 'en_US' }, 'invalid-payload'], [{ formula: '=1', errors: { other: 'x' } }, 'invalid-payload'], [{}, 'invalid-payload'],
   ] as const) expect([patch, formula(arm, patch, at(arm, 1, 2))]).toMatchObject([patch, { status: 'refused', reason }]);

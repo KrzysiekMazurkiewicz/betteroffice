@@ -1,10 +1,10 @@
 import { numberMarks } from '../utils/numberMarks';
 import {
-  absolute, add, approximate, compareExact, divide, ExactSizeError, exactNumber, multiply, negated, ONE, power as raise, remainder, roundedTo, scaledTo, signOf,
+  absolute, add, approximate, compareExact, divide, ExactSizeError, exactNumber, InexactError, multiply, negated, ONE, power as raise, remainder, roundedTo, scaledTo, signOf,
   truncated, ZERO, type Exact,
 } from './exactNumber';
 import { tableAnchors, type TableCellAnchor, type TablePayload } from './storyPlainText';
-import { latinDigits, readTableNumber, writtenOtherwise, type TableNumber } from './tableNumber';
+import { isBelowZero, latinDigits, readTableNumber, writtenOtherwise, type TableNumber } from './tableNumber';
 
 /**
  * Word's table formulas (`=SUM(ABOVE) \# "0.00"`), read with the separators of a language: where
@@ -20,7 +20,7 @@ export type FormulaCellError = keyof typeof FORMULA_ERRORS;
 
 export type FormulaErrorCode =
   | FormulaCellError
-  | 'syntax' | 'unknown-function' | 'argument-count' | 'picture' | 'unsupported' | 'ambiguous-number' | 'too-complex';
+  | 'syntax' | 'unknown-function' | 'argument-count' | 'picture' | 'unsupported' | 'ambiguous-number' | 'too-complex' | 'inexact';
 
 /** Characters of a field code and of a number format, and brackets, signs or calls in one another. */
 const MAX_CODE = 2000;
@@ -123,6 +123,7 @@ const FUNCTIONS: Record<string, { count: number; run: (args: (() => Exact)[]) =>
 /** `error` as one of a formula; any other is thrown on. */
 function formulaError(error: unknown): FormulaError {
   if (error instanceof FormulaError) return error;
+  if (error instanceof InexactError) return new FormulaError('inexact');
   if (error instanceof ExactSizeError) return new FormulaError(error.large ? 'too-large' : 'too-complex');
   throw error;
 }
@@ -359,11 +360,11 @@ function parseExpression(tokens: string[]): Evaluate {
 /** Writes `value` as Word's numeric picture says; a missing `#` digit takes no room. */
 export function formatNumber(number: Exact | number, picture: string, language: string): string {
   const value = typeof number === 'number' ? exactNumber(number) : number;
-  const sign = signOf(value);
   const { decimal } = numberMarks(language);
   const sections = picture.match(/(?:'[^']*'|[^;'])+/g) ?? [''];
   const [positive = '', negative, zero] = sections;
   if (sections.length > 3 || picture.length > MAX_PICTURE) throw new FormulaError('picture', picture);
+  const sign = sections.length > 1 ? signOf(value) : 0;
   if (zero !== undefined && sign === 0) return section(value, zero, false, decimal);
   return sign < 0 && negative !== undefined ? section(negated(value), negative, false, decimal) : section(value, positive, true, decimal);
 }
@@ -402,7 +403,7 @@ function section(value: Exact, picture: string, signed: boolean, decimal: '.' | 
   let part = digits.slice(point);
   while (part.endsWith('0') && fraction[part.length - 1] === '#') part = part.slice(0, -1);
   const isZero = !/[1-9]/.test(digits);
-  const below = signOf(value) < 0 && !isZero;
+  const below = !isZero && signOf(value) < 0;
   let drawn = false;
   const signs = (text: string) => text.replace(/[-+]/g, (sign) => {
     drawn = true;
@@ -417,10 +418,11 @@ function section(value: Exact, picture: string, signed: boolean, decimal: '.' | 
 export type FormulaCellPart = string | { instruction: string; result: string; unreadable?: boolean };
 
 /** The value of a cell by its digits. */
-function exactValue({ digits: [whole, fraction], value, unit }: TableNumber): Exact {
+function exactValue(read: TableNumber): Exact {
+  const { digits: [whole, fraction], unit } = read;
   const size = exactNumber(`${whole || '0'}${fraction && `.${fraction}`}`);
   const number = unit === '%' ? divide(size, { above: 100n, below: 1n }) : size;
-  return value < 0 ? negated(number) : number;
+  return isBelowZero(read) ? negated(number) : number;
 }
 
 interface RowCell {

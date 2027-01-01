@@ -754,7 +754,8 @@
         "missingCell": "Die Formel verweist auf eine Zelle, die nicht in der Tabelle ist.",
         "noCells": "Die Formel findet keine anderen Zellen zum Berechnen.",
         "cycle": "Die Formel verweist auf ihre eigene Zelle, direkt oder über eine andere Formel.",
-        "tooComplex": "Die Formeln sind zu lang, oder zu viele hängen voneinander ab."
+        "tooComplex": "Die Formeln sind zu lang, oder zu viele hängen voneinander ab.",
+        "inexact": "Die Formel lässt sich nicht genau genug für ein sicheres Ergebnis berechnen. Runden Sie die Wurzel oder Potenz mit ROUND."
       }
     }
   },

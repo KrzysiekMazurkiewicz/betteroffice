@@ -63,8 +63,8 @@ export function TableFormulaDialog({ cellFormula, onApply, onClose }: {
     const typed = formula.trim();
     const source = typed.startsWith('=') ? typed : `=${typed}`;
     const picture = format.trim();
-    if (!/^=[^\\]+$/.test(source)) return setRefusal(t('table.formula.reasons.syntax'));
-    if (!/^[^"\\]*$/.test(picture)) return setRefusal(t('table.formula.reasons.picture'));
+    if (!/^=[^\\\p{Cc}\p{Cs}\ufffe\uffff]+$/u.test(source)) return setRefusal(t('table.formula.reasons.syntax'));
+    if (!/^[^"\\\p{Cc}\p{Cs}\ufffe\uffff]*$/u.test(picture)) return setRefusal(t('table.formula.reasons.picture'));
     setRunning(true);
     setRefusal(null);
     const result = await onApply({ formula: source, ...(picture ? { format: picture } : {}) });

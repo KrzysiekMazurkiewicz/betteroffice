@@ -38,6 +38,7 @@ import { validFontEnvironment } from './residentFontEnvironment';
 import { resolveReservations, retainReservationOwners, validReservationsPayload } from './reservations';
 import { isAnchoredImagePayload, resolveResidentObject } from './residentObjectGeometry';
 import { createYrsPositionProjection, type YrsPositionProjection } from './yrsPositionProjection';
+import { xmlText } from '../utils/xmlText';
 import { applyClipboardFragment, clipboardFragmentHasPictures, validClipboardFragment } from './clipboardFragment';
 import { MAX_BUFFERED_BYTES, MAX_FRAME_BYTES } from '../collaboration/protocol';
 import { PIPE_OPTION_KEYS, validPipeCursor, validPipePayload } from '../../../../shared/collaboration-pipe/protocol';
@@ -297,8 +298,8 @@ const TABLE_PROPERTY_PATCHES: Record<string, (value: unknown) => boolean> = {
     fields(value, { table: validTablePatch, rows: validRowPatch, columns: validColumnPatch, cells: validCellPatch }),
   updateFormulas: (value) => fields(value, FORMULA_OPTIONS),
   formula: (value) => object(value) && value.formula !== undefined && fields(value, { ...FORMULA_OPTIONS,
-    formula: (entry) => typeof entry === 'string' && /^\s*=[^\\\p{Cc}]+$/u.test(entry),
-    format: (entry) => typeof entry === 'string' && /^[^"\\\p{Cc}]*$/u.test(entry) }),
+    formula: (entry) => typeof entry === 'string' && /^\s*=[^\\\p{Cc}]+$/u.test(entry) && xmlText(entry) === entry,
+    format: (entry) => typeof entry === 'string' && /^[^"\\\p{Cc}]*$/u.test(entry) && xmlText(entry) === entry }),
 };
 
 function validTablePatch(value: unknown): boolean {

@@ -754,7 +754,8 @@
         "missingCell": "Formül, tabloda olmayan bir hücreye başvuruyor.",
         "noCells": "Formül, hesaplanacak başka hücre bulamıyor.",
         "cycle": "Formül, doğrudan veya başka bir formül aracılığıyla kendi hücresine başvuruyor.",
-        "tooComplex": "Formüller çok uzun veya çok fazlası birbirine bağlı."
+        "tooComplex": "Formüller çok uzun veya çok fazlası birbirine bağlı.",
+        "inexact": "Formül, kesin bir sonuç için yeterince doğru hesaplanamıyor. Kökü veya üssü ROUND ile yuvarlayın."
       }
     }
   },

@@ -70,6 +70,19 @@ test('decimal_amounts_are_calculated_exactly', () => {
   for (const [formula, code] of [['=0^-1', 'divide-by-zero'], ['=(-8)^0,5', 'too-large'], ['=9^99999', 'too-large'], ['=9^9999/9^9998', 'too-large']]) {
     expect([formula, refusal(() => calculate(rows, formula!))]).toEqual([formula, code]);
   }
+  for (const [formula, value] of [
+    ['=INT((29^0,5)^2)', '29'], ['=IF((100000000000001^2)^0,5>100000000000000;100;0)', '100'], ['=IF(10^-5001>0;100;0)', '100'],
+    ['=0,0225^0,5', '0,15'], ['=8^(-2/3)', '0,25'], ['=(-1)^99999', '-1'], ['=0^0,5', '0'], ['=INT(2^0,5*1000)', '1414'], ['=ROUND(2^0,5;3)*1000', '1414'],
+    ['=IF(3^0,5>2^0,5;1;0)', '1'], ['=MOD(2^0,5;1) \\# "0,0000"', '0,4142'], ['=ABS(1-2^0,5) \\# "0,0000"', '0,4142'], ['=1/2^0,5 \\# "0,0000"', '0,7071'],
+    ['=2^0,5*2^0,5', '2'], ['=2^(2^0,5) \\# "0,0000"', '2,6651'],
+  ]) expect([formula, calculate(rows, formula!)]).toEqual([formula, value]);
+  // Whole only without the rounding of a root, so any of these could be one off.
+  for (const formula of ['=INT(2^0,5*2^0,5)', '=IF(2^0,5*2^0,5=2;1;0)', '=ROUND(2^0,5*2^0,5/4;0)', '=1/(2^0,5*2^0,5-2)']) {
+    expect([formula, refusal(() => calculate(rows, formula))]).toEqual([formula, 'inexact']);
+  }
+  const tiny = `-0,${'0'.repeat(323)}1`;
+  expect(calculate([[tiny, '-0', '?']], '=A1*10^324')).toBe('-1');
+  expect(calculate([[tiny, '-0', '?']], '=IF(A1<B1;1;0)')).toBe('1');
   const shares = Array.from({ length: 300 }, () => ['99,50%']);
   expect(calculate([...shares, ['?']], '=PRODUCT(ABOVE) \\# "0,00000"')).toBe('0,22229');
 });

@@ -754,7 +754,8 @@
         "missingCell": "Rumus merujuk ke sel yang tidak ada dalam tabel.",
         "noCells": "Rumus tidak menemukan sel lain untuk dihitung.",
         "cycle": "Rumus merujuk ke selnya sendiri, secara langsung atau melalui rumus lain.",
-        "tooComplex": "Rumus terlalu panjang, atau terlalu banyak yang saling bergantung."
+        "tooComplex": "Rumus terlalu panjang, atau terlalu banyak yang saling bergantung.",
+        "inexact": "Rumus tidak dapat dihitung cukup tepat untuk hasil yang pasti. Bulatkan akar atau pangkat dengan ROUND."
       }
     }
   },
