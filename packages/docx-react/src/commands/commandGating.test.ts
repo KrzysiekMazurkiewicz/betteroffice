@@ -213,6 +213,7 @@ describe('command gate', () => {
       disabledReason: { code: 'selection-required', message: 'commands.reasons.textSelectionRequired' } });
     expect(state({ tableActions, bodyStory: false })).toMatchObject({ disabledReason: { code: 'unsupported-story' } });
     expect(state({ tableActions, mode: 'suggesting' })).toMatchObject({ disabledReason: { code: 'suggesting-unsupported' } });
+    expect(state({ tableActions, shared: true })).toMatchObject({ disabledReason: { code: 'collaboration-unsupported' } });
     expect(state({})).toMatchObject({ disabledReason: { code: 'unsupported-command' } });
   });
 

@@ -6,4 +6,4 @@
 '@betteroffice/rust-crates': minor
 ---
 
-The Insert menu converts the selected text to a table, split at paragraph marks, tabs, semicolons or another character, with the column count counted or given. A refused conversion says why. Adds the `convertTextToTable` command.
+The Insert menu converts the selected paragraphs to a table, split at paragraph marks, tabs, semicolons or another character, with the column count counted or given. A refused conversion says why. Adds the `convertTextToTable` command.

@@ -121,6 +121,9 @@ test('text to table counts the columns from the text or takes their number', asy
     ['unsupported-content', "The selection contains something that can't be converted, such as a section break."],
     ['pending-revisions', 'The selected text has tracked changes. Accept or reject them first.'],
     ['text-selection-required', 'Select the text to convert first.'],
+    ['partial-paragraph', 'Select whole paragraphs to convert.'],
+    ['locked-target', "This content is locked and can't be changed."],
+    ['unsupported-collaboration', "This change can't be made while others can edit the document."],
   ]) {
     answer({ ok: false, failure: { code: 'command-failed', message: message! } });
     await apply();
