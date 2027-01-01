@@ -319,6 +319,8 @@ interface TableRowPayload {
 }
 
 interface TablePayload extends Attrs {
+  /** The blocks that a conversion put the table in place of. */
+  replacedBlocks?: unknown;
   tblPr?: Attrs;
   grid?: unknown[];
   rows?: TableRowPayload[];
@@ -4381,17 +4383,30 @@ export function restoreBlockBookmarks(
   storyId: string
 ): BlockContent[] {
   if (!base.some(isBlockBookmark)) return projected;
-  const keys = storyBlockKeys(base, storyId);
-  const live = new Map<string, number>();
-  storyBlockKeys(projected, storyId).forEach((key, index) => {
-    if (key !== undefined) live.set(key, index);
+  const replacedKeys = (block: BlockContent) =>
+    projectedBlocks.get(block)?.replaced?.flatMap((id) => [`P${id}`, `T${id}`]) ?? [];
+  // A block that a conversion replaced stands where its first to last replacement do.
+  const live = new Map<string, { first: number; last: number }>();
+  storyBlockKeys(projected, storyId).forEach((own, index) => {
+    for (const key of [own, ...replacedKeys(projected[index]!)]) {
+      if (key !== undefined) live.set(key, { first: live.get(key)?.first ?? index, last: index });
+    }
+  });
+  // An earlier save may be the base: once the conversion is undone, what it replaced stands again.
+  const places = storyBlockKeys(base, storyId).map((own, index) => {
+    const place = own === undefined ? undefined : live.get(own);
+    if (place) return place;
+    const back = replacedKeys(base[index]!).flatMap((key) => live.get(key) ?? []);
+    return back.length === 0 ? undefined : {
+      first: Math.min(...back.map(({ first }) => first)),
+      last: Math.max(...back.map(({ last }) => last)),
+    };
   });
   const nextPositions = new Array<number | undefined>(base.length);
   let next: number | undefined;
   for (let index = base.length - 1; index >= 0; index -= 1) {
     nextPositions[index] = next;
-    const key = keys[index];
-    const position = key === undefined ? undefined : live.get(key);
+    const position = places[index]?.first;
     if (position !== undefined) next = position;
   }
   const present = projectedBookmarkPositions(projected);
@@ -4414,8 +4429,7 @@ export function restoreBlockBookmarks(
       pair[marker.kind] = boundary;
       boundaries.push(boundary);
     }
-    const key = keys[index];
-    const position = key === undefined ? undefined : live.get(key);
+    const position = places[index]?.last;
     if (position !== undefined) previous = position;
   }
   for (const [id, pair] of pairs) {
@@ -4882,6 +4896,8 @@ interface ProjectedBlockMemo {
   children?: readonly BlockContent[][];
   /** Session key of the pilcrow a paragraph was projected from. */
   sessionKey?: string;
+  /** Session keys and table prefixes of the blocks that a conversion put this one in place of. */
+  replaced?: readonly string[];
   /** The breaks of a projected paragraph that seeding moves behind it as block embeds. */
   trailing?: readonly BlockBreakKind[];
   sourceRuns?: OriginalRunBoundary[];
@@ -4906,6 +4922,10 @@ interface SessionProjectionMemo {
 
 const projectedBlocks = new WeakMap<BlockContent, ProjectedBlockMemo>();
 
+function replacedBlocks({ replacedBlocks: blocks }: Attrs): string[] | undefined {
+  return Array.isArray(blocks) ? blocks.filter((block) => typeof block === 'string') : undefined;
+}
+
 function cloneProjectedParagraph(
   paragraph: Paragraph,
   changes: Partial<Paragraph> = {},
@@ -4914,7 +4934,7 @@ function cloneProjectedParagraph(
   const clone: Paragraph = { ...paragraph, ...changes };
   const memo = projectedBlocks.get(identity);
   if (memo?.sessionKey) {
-    projectedBlocks.set(clone, { sessionKey: memo.sessionKey, sourceRuns: memo.sourceRuns, opened: memo.opened });
+    projectedBlocks.set(clone, { sessionKey: memo.sessionKey, replaced: memo.replaced, sourceRuns: memo.sourceRuns, opened: memo.opened });
   }
   return clone;
 }
@@ -6267,7 +6287,9 @@ class SaveContext {
               ],
             });
           }
-          projectedBlocks.set(paragraph, { inputs: snapshot, sessionKey: segment.paraId, trailing, sourceRuns, opened });
+          projectedBlocks.set(paragraph, {
+            inputs: snapshot, sessionKey: segment.paraId, replaced: replacedBlocks(segment.properties), trailing, sourceRuns, opened,
+          });
           witnesses = [...trailing];
         }
         blocks.push(paragraph);
@@ -6303,6 +6325,7 @@ class SaveContext {
             inputs,
             tableBaseline: this.payloadBaselines.get(payload),
             openedTable: this.openedTables.get(payload),
+            replaced: replacedBlocks(payload),
             ...this.tableOrigin(payload, asString(firstCell?.story)),
             children: contents ?? this.cellContents(payload, storyId),
           });
