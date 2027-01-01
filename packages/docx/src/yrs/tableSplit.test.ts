@@ -204,6 +204,57 @@ test('each cell of a split merge keeps the borders it has in the file', async ()
   }
 }, TIMEOUT);
 
+test('a split keeps the exceptions of each row and the tracked change of the grid', async () => {
+  const revision = (id: number) => `w:id="${id}" w:author="Ada" w:date="2026-01-01T00:00:00Z"`;
+  const grid = '<w:tblGridChange w:id="9"><w:tblGrid><w:gridCol w:w="1500"/><w:gridCol w:w="2500"/></w:tblGrid></w:tblGridChange>';
+  const exceptions = [
+    '<w:tblPrEx><w:shd w:val="clear" w:fill="11CC99"/><w:tblCellMar><w:left w:w="640" w:type="dxa"/></w:tblCellMar></w:tblPrEx>',
+    `<w:tblPrEx><w:tblPrExChange ${revision(4)}><w:tblPrEx><w:jc w:val="center"/></w:tblPrEx></w:tblPrExChange></w:tblPrEx>`,
+  ];
+  const rows = ['', exceptions[0], exceptions[1]].map((own, index) => `<w:tr>${own}${cell('ACE'[index]!)}${cell('BDF'[index]!)}</w:tr>`);
+  const source = docx(around(table(rows.join('')).replace('</w:tblGrid>', `${grid}</w:tblGrid>`)));
+  const arm = await open(source);
+  const record: ResidentSaveRecord = { full: true };
+  expect(split(arm, 'E').status).toBe('applied');
+  const saved = await save(arm, record);
+  const halves = xmlOf(saved).split('<w:tbl>').slice(1);
+  expect(halves.map((half) => half.split(grid).length - 1)).toEqual([1, 1]);
+  expect(halves.map((half) => exceptions.map((own) => half.split(own).length - 1))).toEqual([[1, 0], [0, 1]]);
+  expect(contentOf(await save(arm, record))).toBe(contentOf(saved));
+  expect(contentOf(await save(await open(saved)))).toBe(contentOf(saved));
+
+  caret(arm, 'C');
+  expect(execute(arm, command(arm, 'insertTableRow', { side: 'below' })).status).toBe('applied');
+  expect(split(arm, 'C').status).toBe('applied');
+  const again = xmlOf(await save(arm, record));
+  expect(again.match(/<w:tr[ >]/g)).toHaveLength(4);
+  expect(exceptions.map((own) => again.split(own).length - 1)).toEqual([1, 1]);
+}, TIMEOUT);
+
+test('the cell that continues a split merge keeps the paragraph format of the file', async () => {
+  const center = '<w:pPr><w:spacing w:after="120"/><w:jc w:val="center"/><w:rPr><w:b/><w:color w:val="008000"/></w:rPr></w:pPr>';
+  const merged = (text: string, properties: string, format = '') =>
+    cell(text, properties).replace('<w:p>', `<w:p>${format}`).replace(run(''), '');
+  const rows = [
+    [merged('A', '<w:vMerge w:val="restart"/>'), 'B'], [merged('', '<w:vMerge/>', center), 'D'], [merged('', '<w:vMerge/>'), 'F'],
+  ].map(([left, right]) => `<w:tr>${left}${cell(right!)}</w:tr>`).join('');
+  const arm = await open(docx(around(table(rows))));
+  caret(arm, 'B');
+  expect(execute(arm, command(arm, 'insertTableRow', { side: 'below' })).status).toBe('applied');
+  expect(split(arm, 'D').status).toBe('applied');
+  const payload = arm.engine.tablePayload('body', 1) as unknown as TablePayload;
+  const { story } = tableAnchors(payload).anchors[0]!;
+  const [{ paraId }] = arm.engine.paragraphs(story) as [{ paraId: string }];
+  execute(arm, command(arm, 'select', { selection: selection(paraId, 0, 0, story) }));
+  expect(execute(arm, command(arm, 'insertText', { text: 'Typed' })).status).toBe('applied');
+  const saved = await save(arm);
+  const lower = xmlOf(saved).split('<w:tbl>')[2]!;
+  const own = lower.match(/<w:p[ >].*?<\/w:p>/s)![0];
+  expect(own).toContain('>Typed<');
+  for (const property of ['<w:spacing w:after="120"/>', '<w:jc w:val="center"/>', '<w:color w:val="008000"/>']) expect(own).toContain(property);
+  expect(contentOf(await save(await open(saved)))).toBe(contentOf(saved));
+}, TIMEOUT);
+
 test('a bookmark around the rows is saved once when one half has only new rows', async () => {
   const source = docx(around(table(`${start(1)}${plain}${end(1)}`)));
   for (const side of ['above', 'below'] as const) {

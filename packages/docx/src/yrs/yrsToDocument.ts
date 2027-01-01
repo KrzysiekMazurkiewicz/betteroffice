@@ -3632,7 +3632,10 @@ function tableFromPayload(context: SaveContext, payload: TablePayload): Table {
   if (Array.isArray(attrs.tblPrChange) && attrs.tblPrChange.length > 0) {
     table.propertyChanges = attrs.tblPrChange;
   }
-  if (origin) restoreTableBookmarks(table, origin);
+  if (origin) {
+    restoreTableBookmarks(table, origin);
+    restoreTableProperties(table, origin);
+  }
   projectedTableCells.set(table, cellStories);
   return table;
 }
@@ -3779,7 +3782,7 @@ interface SourceCells {
   cells: Array<Array<{ row: number; cell: number } | undefined>>;
 }
 
-/** Matches a projected table to the table it was opened from, where a merge continuation or a bookmark boundary needs it. */
+/** Matches a projected table to the table it was opened from, where a merge continuation, a bookmark boundary or kept properties need it. */
 function matchSourceCells(
   context: SaveContext,
   cellStories: ReadonlyArray<ReadonlyArray<TableCellSource>>,
@@ -3794,7 +3797,7 @@ function matchSourceCells(
     typeof entry === 'string' ? parse(entry)?.prefix : entry ? parse(entry.covering)?.prefix : undefined)
     .find((candidate) => candidate !== undefined);
   const source = prefix === undefined ? undefined : opened ?? context.sourceTable(prefix);
-  if (!source || (!tableHasBookmarks(source) && !cellStories.some((row) => row.some((entry) => typeof entry === 'object')))) return undefined;
+  if (!source || (!tableHasBookmarks(source) && !hasKeptProperties(source) && !cellStories.some((row) => row.some((entry) => typeof entry === 'object')))) return undefined;
   const located = baseTableCells(source, prefix!);
   const starts = source.rows.map(gridStarts);
   const continues = (row: number, cell: number) => source.rows[row]?.cells[cell]?.formatting?.vMerge === 'continue';
@@ -3944,6 +3947,19 @@ function restoreCoveredCells(
         },
       };
     });
+  });
+}
+
+/** Whether a table has properties that only its source XML says. */
+const hasKeptProperties = (table: Table): boolean =>
+  table.gridChange !== undefined || table.rows.some((row) => row.propertyExceptions !== undefined);
+
+/** Gives a table and its rows the properties that only the source XML says. Both parts of a split table keep the change of the grid. */
+function restoreTableProperties(table: Table, { source, rowKeys }: SourceCells): void {
+  if (source.gridChange !== undefined) table.gridChange = source.gridChange;
+  table.rows.forEach((row, index) => {
+    const exceptions = source.rows[rowKeys[index] ?? -1]?.propertyExceptions;
+    if (exceptions !== undefined) row.propertyExceptions = exceptions;
   });
 }
 

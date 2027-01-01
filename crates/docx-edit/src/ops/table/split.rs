@@ -3,9 +3,9 @@
 use yrs::{Any, Map, MapPrelim, Text, Transact};
 
 use super::{
-    CellAnchor, TableData, TableLocator, TableReceipt, anchors, bare_story_id, create_cell_story,
-    fresh_cell_story, fresh_row_slot, invalid, read_table, receipt, reconstruct_rows,
-    reset_cell_spans, story_ids, table_base, write_table,
+    CellAnchor, TableData, TableLocator, TableReceipt, anchors, bare_story_id,
+    create_cell_paragraphs, fresh_cell_story, fresh_row_slot, invalid, read_table, receipt,
+    reconstruct_rows, reset_cell_spans, story_ids, table_base, write_table,
 };
 use crate::identity::IdAllocator;
 use crate::op::OpResult;
@@ -42,6 +42,14 @@ fn merged_row(anchor: &CellAnchor, below: usize) -> Any {
     Any::from(format!("{story}#{}", above + below))
 }
 
+/// The row of the opened file that a cell story not added since is in.
+fn source_row(story: &str) -> Option<usize> {
+    let (_, cell) = story.rsplit_once(":r")?;
+    cell.split_once('c')
+        .filter(|_| !cell.contains('~'))
+        .and_then(|(row, _)| row.parse().ok())
+}
+
 impl EditingDoc {
     /// Whether a merged cell of `locator`'s table hides content in the cells below its first row,
     /// which only the opened file has: changing the merge would lose it.
@@ -63,6 +71,52 @@ impl EditingDoc {
                 .and_then(|(table, _)| tables.get(table))
                 .is_some_and(|layout| layout.hides_content(|start| start == story))
         }))
+    }
+
+    /// The properties of the paragraphs that the opened file has where `anchor`'s merged cell
+    /// covers the row `below` its start, whose cells `row` holds. One plain paragraph elsewhere.
+    fn covered_paragraphs(
+        &self,
+        anchor: &CellAnchor,
+        below: usize,
+        row: &[CellAnchor],
+    ) -> OpResult<Vec<Vec<(String, Any)>>> {
+        let plain = || vec![Vec::new()];
+        let Some(source) = self.source_metadata() else {
+            return Ok(plain());
+        };
+        let Any::String(merged) = merged_row(anchor, below) else {
+            return Ok(plain());
+        };
+        let Some((story, offset)) = merged.rsplit_once('#') else {
+            return Ok(plain());
+        };
+        let tables = &source.read().provenance.tables;
+        let at = || {
+            let (table, _) = story.rsplit_once(":r")?;
+            let first = source_row(story)?;
+            let layout = tables.get(table)?;
+            let start = (layout.rows.get(first)?.cells.iter())
+                .find(|cell| cell.story.as_deref() == Some(story))?;
+            let row = if row.is_empty() {
+                first + offset.parse::<usize>().ok()?
+            } else {
+                // A row added since has no cell of the opened file.
+                row.iter().find_map(|cell| source_row(&cell.cell.story))?
+            };
+            let covered = (layout.rows.get(row)?.cells.iter())
+                .any(|cell| cell.column == start.column && cell.story.is_none());
+            (row > first && covered).then_some((table, row as u32, start.column))
+        };
+        let Some((table, row, column)) = at() else {
+            return Ok(plain());
+        };
+        let paragraphs = (source.covered_paragraphs(table, row, column)).map_err(invalid)?;
+        Ok(if paragraphs.is_empty() {
+            plain()
+        } else {
+            paragraphs
+        })
     }
 
     /// Moves the rows from `row` on into a second table after the first, with an empty paragraph
@@ -102,6 +156,7 @@ impl EditingDoc {
         }
 
         let mut created = Vec::new();
+        let mut paragraphs = Vec::new();
         let mut lower = None;
         let mut source = None;
         if row > 0 {
@@ -114,6 +169,8 @@ impl EditingDoc {
                 .map_or_else(|| table_base(locator), |(base, _)| base.to_owned());
             let mut used = story_ids(&txn);
             let row_slot = fresh_row_slot(&used, &base, upper.rows.len(), columns);
+            let starts = cell_anchors.iter().filter(|anchor| anchor.row == row);
+            let starts: Vec<_> = starts.cloned().collect();
             let (mut above, mut below) = (Vec::new(), Vec::new());
             for mut anchor in cell_anchors {
                 let end = anchor.row + anchor.rowspan;
@@ -134,6 +191,7 @@ impl EditingDoc {
                         self.client_id(),
                     );
                     created.push(cell.story.clone());
+                    paragraphs.push(self.covered_paragraphs(&anchor, row - anchor.row, &starts)?);
                     below.push(CellAnchor {
                         row: 0,
                         rowspan: end - row,
@@ -173,9 +231,9 @@ impl EditingDoc {
         pilcrow.insert(&mut txn, PARA_ID, para_id.as_str());
         ids.bind(&mut txn, &pilcrow, &para_id, ParagraphIdOrigin::Authored);
         receipt.new_para_ids.push(para_id);
-        for cell in &receipt.created_story_ids {
-            let para_id = create_cell_story(self, &mut txn, &mut ids, cell)?;
-            receipt.new_para_ids.push(para_id);
+        for (cell, paragraphs) in receipt.created_story_ids.iter().zip(paragraphs) {
+            let para_ids = create_cell_paragraphs(self, &mut txn, &mut ids, cell, paragraphs)?;
+            receipt.new_para_ids.extend(para_ids);
         }
         if let Some(lower) = lower {
             write_table(&mut txn, &table, &upper);

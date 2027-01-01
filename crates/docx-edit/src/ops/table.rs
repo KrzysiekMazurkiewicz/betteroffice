@@ -1783,24 +1783,43 @@ fn create_cell_story(
     ids: &mut IdAllocator,
     story_id: &str,
 ) -> OpResult<String> {
+    let mut para_ids = create_cell_paragraphs(doc, txn, ids, story_id, vec![Vec::new()])?;
+    Ok(para_ids.remove(0))
+}
+
+/// Creates the story of a cell with one empty paragraph for each list of properties.
+fn create_cell_paragraphs(
+    doc: &EditingDoc,
+    txn: &mut TransactionMut<'_>,
+    ids: &mut IdAllocator,
+    story_id: &str,
+    paragraphs: Vec<Vec<(String, Any)>>,
+) -> OpResult<Vec<String>> {
     let stories = txn
         .get_map(STORIES)
         .expect("stories root is declared by EditingDoc::new");
     if stories.contains_key(txn, story_id) {
         return Err(OpError::StoryExists(story_id.to_owned()));
     }
-    let para_id = ids.session_key(doc, txn);
     let story = crate::insert_story(txn, &stories, story_id);
-    let pilcrow = story.insert_embed_with_attributes(
-        txn,
-        0,
-        MapPrelim::default(),
-        insertion_attrs(None, None),
-    );
-    pilcrow.insert(txn, KIND_KEY, crate::PILCROW_KIND);
-    pilcrow.insert(txn, crate::PARA_ID, para_id.as_str());
-    ids.bind(txn, &pilcrow, &para_id, ParagraphIdOrigin::Authored);
-    Ok(para_id)
+    let mut para_ids = Vec::new();
+    for (index, properties) in paragraphs.into_iter().enumerate() {
+        let para_id = ids.session_key(doc, txn);
+        let pilcrow = story.insert_embed_with_attributes(
+            txn,
+            index as u32,
+            MapPrelim::default(),
+            insertion_attrs(None, None),
+        );
+        pilcrow.insert(txn, KIND_KEY, crate::PILCROW_KIND);
+        for (key, value) in properties {
+            pilcrow.insert(txn, key, value);
+        }
+        pilcrow.insert(txn, crate::PARA_ID, para_id.as_str());
+        ids.bind(txn, &pilcrow, &para_id, ParagraphIdOrigin::Authored);
+        para_ids.push(para_id);
+    }
+    Ok(para_ids)
 }
 
 fn remove_story_exact(txn: &mut TransactionMut<'_>, story_id: &str, deleted: &mut Vec<String>) {
